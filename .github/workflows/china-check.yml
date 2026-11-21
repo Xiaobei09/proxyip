@@ -124,6 +124,13 @@ env:
   # R1975：发布步的补测上限。分片 sidecar 已覆盖全池时只补测
   # 少量高优先级键；无 sidecar 时回退到 CN_PRIMARY_LIMIT 全量。
   CN_PUBLISH_LIMIT: "300"
+  # R2088：分片与发布分别在各自启动时检出 main，而 update-proxies 会在
+  # 轮内更新 data/valid/all.txt。实测 run 44917531183：分片 15:08 看到
+  # 29,010 键，发布 17:54 看到 28,882 键（轮内新增 1,255、删除 1,383）；
+  # 新增键不在任何分片取样池里，300 条补测只覆盖 194 条 ⇒ unchecked=753。
+  # 发布轮在正常轮换之外再补测「池内无条目或有效点为 0」的键，上限 2,000；
+  # 无 sidecar 时置 0（LIMIT 已是 6,500 全量，补测交给正常轮换）。
+  CN_PUBLISH_UNCHECKED_MAX: "2000"
 
 jobs:
   # R1975：3 个 runner 并行探测同一池的互补切片。分片只看不写：
@@ -421,13 +428,16 @@ jobs:
           # 测试环境看到 ``--limit ${CN_PRIMARY_LIMIT}``。
           SHARD_DIR="${RUNNER_TEMP}/cn-shards"
           LIMIT="${CN_PUBLISH_LIMIT:-${CN_PRIMARY_LIMIT}}"
+          UNCHECKED_MAX="${CN_PUBLISH_UNCHECKED_MAX:-0}"
           if ! compgen -G "$SHARD_DIR/*.json" >/dev/null 2>&1; then
             LIMIT="${CN_PRIMARY_LIMIT}"
+            UNCHECKED_MAX=0
             echo "::warning::无 CN 分片 sidecar；本轮退回 ${LIMIT} 键单进程全量探测"
           fi
           timeout --signal=TERM --kill-after=120s "${CN_PRIMARY_TIMEOUT_SECONDS}s" \
             python tools/scripts/china_check.py \
             --source data/valid/all.txt --limit "$LIMIT" \
+            --cn-unchecked-max "$UNCHECKED_MAX" \
             --cn-shard-in "$SHARD_DIR" \
             --cn-cache-ttl 64800
           rc=$?
