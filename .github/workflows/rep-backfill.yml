@@ -61,6 +61,10 @@ on:
         description: "Abort a shard after this many HTTP 429s (empty = queue, then 60)"
         default: ""
         required: false
+  # R2123：队列化后必须有人消费。定时轮询私有队列首条，成功后出队，
+  # 下一条由下一小时的调度自动接上；空队列只空转 plan（不报假红）。
+  schedule:
+    - cron: "37 * * * *"
 
 permissions:
   contents: read
@@ -122,7 +126,10 @@ jobs:
           # R2032：矩阵上限 12，但下游 --shard-count 必须用夹紧后的 n。
           n = max(1, min(12, int(raw)))
           if not jobs:
-              print("::warning::backfill queue is empty; no shards")
+              # 定时轮询空队列是常态，不应每小时产生一条 annotation；
+              # 手动派工空转才需要显式提醒。
+              if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
+                  print("::warning::backfill queue is empty; no shards")
               print("shards=[]")
               print("count=0")
           else:
@@ -303,3 +310,58 @@ jobs:
         run: |
           bash .github/scripts/workspace_data.sh commit \
             "chore(data): rep backfill shard $SHARD ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+
+  # R2123：只有整轮分片全部成功才出队；任一分片失败/取消则保留队首，
+  # 下一轮重试同一作业。出队动作本身也走 workspace_data.sh，保证并发
+  # 提交时只重放本 job 改过的队列文件，不覆盖其它 job 的片段。
+  consume:
+    name: Consume queue entry
+    needs: [plan, backfill]
+    if: needs.plan.outputs.count != '0' && needs.backfill.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Checkout build helpers (tracking main)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ secrets.TOOLS_REPO }}
+          ref: main
+          token: ${{ secrets.TOOLS_PAT }}
+          path: tools
+
+      - name: Mask source identities
+        uses: ./.github/actions/mask-sources
+
+      - name: Mount working data
+        env:
+          TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
+          TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
+        run: bash .github/scripts/workspace_data.sh checkout
+
+      - name: Pop first queue entry
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          path = Path("data/quality/rep_backfill_queue.json")
+          doc = json.loads(path.read_text(encoding="utf-8"))
+          jobs = [j for j in (doc.get("jobs") or []) if isinstance(j, dict)]
+          if not jobs:
+              raise SystemExit("queue emptied by another run; nothing to do")
+          doc["jobs"] = jobs[1:]
+          path.write_text(
+              json.dumps(doc, ensure_ascii=False, indent=2) + "\n",
+              encoding="utf-8")
+          print(f"queue: consumed 1 entry; remaining {len(doc['jobs'])}")
+          PY
+
+      - name: Commit queue
+        env:
+          TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
+          TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
+        run: |
+          bash .github/scripts/workspace_data.sh commit \
+            "chore(data): rep backfill queue consume ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
