@@ -326,8 +326,8 @@ CN 分运营商趋势，每行一快照 `{ts, cn_reachable, cn_by_isp}`（R441 �
 `country_match`（是否错区）、`geo_checked`（是否查到出口地理）、
 `reputation`（0-100 运行维度分，口径见上）、`rep_flags`（共识确定的语义维度：
 proxy/vpn/tor/hosting/mobile/abuse/listed/scraper/crawler/anonymous）、
-`reputation_source`（取值真相源在受控注册表，公开树只存不透明 id（`rsrc_` 前缀）；多源时为 `multi`）、
-`risk`（由信誉分推导）。
+`reputation_source`（源归属只在私有数据工作区保留，公开面不提供逐源标识；
+多源时为 `multi`）、`risk`（由信誉分推导）。
 
 注：地址族（`family`）与双栈（`dual_stack`）信息在 `exit_family.json` 中，不在本文件。
 
@@ -524,8 +524,8 @@ R1940 起 `export_json.py` 把 `all.json` 的自证元数据（`schema_version` 
 单行 JSON，顶层 `proxies` 键为 `ip:port#国家`，值为
 `{score, risk, source, sources, flags, numeric[, deep_bonus]}`：`score` 为 0-100 信誉分
 （越大越干净），`risk` 为 `high`（<30）/`medium`（<75）/`low`（≥75），
-`source` 取值真相源在受控注册表（公开树只存不透明 id（`rsrc_` 前缀）；多源时为 `multi`）、
-`sources` 为实际参与合分的源列表，`flags` 为共识确定的语义维度列表，
+`source` 为源归属（只在私有数据工作区保留，公开面不提供逐源标识；多源时为 `multi`）、
+`sources` 为实际参与合分的源列表（私有工作区），`flags` 为共识确定的语义维度列表，
 `numeric` 为参与连续型罚分的源列表，`deep_bonus` 为有深测带宽加成时的 +0~10 值（无则缺省）。
 按分数降序、同分按键序排列。
 
@@ -718,8 +718,8 @@ good 门与供给而非配额逻辑。缺 `pool_lines` 的调用或旧产物下�
 > `data/quality/china.partial.json` 是 R946 增量 checkpoint，不是稳定产物；
 > 取消/中断轮可能经 `commit_data.sh` 强制提交以支持跨轮恢复。其条目必须已
 > 归一化、带 `checked_at`，且 `sources`/`basis` 的键直接使用注册表源名。
-> R1973 起 CN 源 id 层（`src_*`）整层删除——调查确认公开数据从未包含该
-> 族 id；sidecar 与 `china.json` 一样只落私有工作区 `data` 分支，公开仓
+> CN 源标识层已整层删除——调查确认公开数据从未包含该族标识；sidecar
+> 与 `china.json` 一样只落私有工作区 `data` 分支，公开仓
 > 不提交 `quality/`。写入侧只保留带 `sources` 的完整记录，缺
 > `sources` 的半记录/旧最终记录不会进入 sidecar，只有全 dict 的裸源表
 > 才归一（R771）；从 `prev` 合并的条目还必须有 `checked_at`，只有
@@ -765,8 +765,8 @@ good 门与供给而非配额逻辑。缺 `pool_lines` 的调用或旧产物下�
 `network`、`ok` / `status`；只有源确实提供（或命中固定点目录）时才写，
 不给下游落一堆 `null`。
 
-`nodes` 的键直接使用注册表源名（R1973；源 id 层已删除，不再有
-`cn_public_id`/`src_unknown` 封存或占位）。本 sidecar 只落 PCB 私有
+`nodes` 的键直接使用注册表源名（源标识层已删除，不再有公开别名封存
+或占位）。本 sidecar 只落 PCB 私有
 `data` 分支，公开仓/公开产物不发布 CN 源标识；固定点目录
 （`china_check.CN_PROBE_CATALOG`）只登记代码/文档已实证的地点，不猜测回包
 未暴露的位置；运行时源若回逐节点明细，其字段优先于目录。
@@ -930,18 +930,12 @@ CF 边缘端口剩多少」。单行 JSON，只含计数，**不含上游原文*
 - `"pool_cache"`：本轮由**仓库内 ip 池缓存**补回的键（不是本轮任何来源抓到的）。
   自 R684 起该缓存同时作为**一等来源**登记进 `source_stats.json`/
   `source_history.json`（`{total,unique,overlap}`，按裸 IP 去重；阀值常态为 0 ⇒ `total=0`）
-- 内置补充来源一律记为其**不透明公开 id**：`dsrc_` 前缀 + 加盐派生、可逆编码的 token，
-  长度不固定，**非十六进制摘要**（旧方案的定长 12 hex 已随单向哈希一并作废）。id 与来源
-  标签**无 salt 不可反查**，公开侧与本文档均不出现来源真名。同站多文件只记一个 id，故一个
-  id 可对应多个抓取地址
+- 内置补充来源的逐源归属**只存在于私有数据工作区**；公开面不发布源标识，
+  只保留 `main`/`multi`/`unknown`/`mirror-*` 等语义哨兵。同站多文件在私有侧合并
+  为一条归属，故一条归属可对应多个抓取地址。
 
-不透明 id 按 artifact 分族，前缀互不重叠、同一 salt 下不撞 id：下载源 `dsrc_`（本文件及
-`source_stats.json`/`source_history.json`/`source_quality.json`）、信誉源 `rsrc_`
-（`reputation.json`/`ipinfo.json`/`reputation_cache.json`）。CN 点位源（`quality/china.json`）
-从未公开发布不透明 id；R1973 证实公开数据零 `src_*` 后已把该族整层删除，私有 `data`
-分支直接存真名。
-
-来源 id 全集**不在本文档逐条列举**（会与注册表二次漂移）。
+公开仓、公开数据产物与公开 Actions 日志均不出现来源真名或任何派生 id；
+逐源统计若需要公开，只发布聚合口径，不发布可按源拆分的数据。
 
 ### `data/quality/source_quality.json`
 

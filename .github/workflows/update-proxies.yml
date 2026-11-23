@@ -19,7 +19,7 @@ jobs:
   update:
     name: Download and extract proxies
     runs-on: ubuntu-latest
-    # R1992：候选池从 5.2 万增到约 8 万（清洗 + auief Global 四文件），
+    # R1992：候选池从 5.2 万增到约 8 万（清洗 + 补充清单四文件），
     # 校验预算提到 6000s 后整轮约 100–110 分钟；120 分钟上限太贴边，
     # 提到 150 以免校验成功却在提交前被 job 超时截断。
     timeout-minutes: 150
