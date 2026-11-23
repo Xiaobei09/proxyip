@@ -164,6 +164,9 @@ jobs:
           token: ${{ secrets.TOOLS_PAT }}
           path: tools
 
+      - name: Mask source identities
+        uses: ./.github/actions/mask-sources
+
       - name: Mount working data
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
@@ -249,6 +252,9 @@ jobs:
           ref: main
           token: ${{ secrets.TOOLS_PAT }}
           path: tools
+
+      - name: Mask source identities
+        uses: ./.github/actions/mask-sources
 
       # 中间产物（data/{quality,raw,download,diff}）只在 CI 工作区挂载，
       # 公开仓只保留用户可直接消费的 data/{valid,output}。必须早于测试/脚本

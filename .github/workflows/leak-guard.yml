@@ -87,6 +87,9 @@ jobs:
           token: ${{ secrets.TOOLS_PAT }}
           path: tools
 
+      - name: Mask source identities
+        uses: ./.github/actions/mask-sources
+
       # 中间产物（quality/ 等）只在 CI 工作区挂载；缺工具目录时无法读取，
       # 降级路径与上面的工具目录检出保持同一条件，可见地 skip 而非硬失败。
       - name: Mount working data
@@ -269,6 +272,9 @@ jobs:
           ref: main
           token: ${{ secrets.TOOLS_PAT }}
           path: tools
+
+      - name: Mask source identities
+        uses: ./.github/actions/mask-sources
 
       # 中间产物（quality/ 等）只在 CI 工作区挂载；缺工具目录时无法读取，
       # 降级路径与上面的工具目录检出保持同一条件，可见地 skip 而非硬失败。

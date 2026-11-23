@@ -19,21 +19,21 @@ name: Reputation backfill
 on:
   workflow_dispatch:
     inputs:
-      source_id:
-        description: "Opaque source id (rsrc_...); never a real source name"
-        required: true
+      # R2122：公开派工不再携带任何源身份。作业内容来自私有数据分支的
+      # ``quality/rep_backfill_queue.json``（首条生效），这里只保留通用
+      # 覆盖项；空值表示沿用队列条目/内置默认。
       shards:
-        description: "Parallel runners (each has its own egress quota)"
-        default: "4"
-        required: true
+        description: "Parallel runners (empty = queue entry, then 4)"
+        default: ""
+        required: false
       limit:
-        description: "Max queries per shard"
-        default: "1200"
-        required: true
+        description: "Max queries per shard (empty = queue entry, then 1200)"
+        default: ""
+        required: false
       ttl:
-        description: "Skip IPs with a cache row younger than this (seconds)"
-        default: "604800"
-        required: true
+        description: "Skip cache rows younger than this (empty = queue, then 7d)"
+        default: ""
+        required: false
       dry_run:
         description: "Only print selection counts"
         type: choice
@@ -42,35 +42,34 @@ on:
       cn_only:
         description: "R2023: only exits whose entry key is CN-reachable"
         type: choice
-        options: ["no", "yes"]
-        default: "no"
+        options: ["auto", "no", "yes"]
+        default: "auto"
       workers:
-        description: "R2029: override registry workers (empty = source default)"
+        description: "Override registry workers (empty = queue/source default)"
         default: ""
         required: false
       delay:
-        description: "R2029: override registry delay seconds (empty = source default)"
+        description: "Override registry delay seconds (empty = queue/source default)"
         default: ""
         required: false
       forced:
-        description: "R2030: use proxy-egress transport when supported; no = direct runner quota"
+        description: "Proxy-egress transport when supported (auto = queue/source)"
         type: choice
-        options: ["yes", "no"]
-        default: "yes"
+        options: ["auto", "yes", "no"]
+        default: "auto"
       max_429:
-        description: "R2030: abort a shard after this many HTTP 429s (0 = never)"
-        default: "60"
+        description: "Abort a shard after this many HTTP 429s (empty = queue, then 60)"
+        default: ""
         required: false
 
 permissions:
   contents: read
 
-# 手动链，同组只保留一轮；R2023 起按源分组，不同源可并行回填
-# （同一源的新 dispatch 仍有意取代旧轮，避免两轮抢同一批 IP 与额度）。
-# matrix 分片同属一个 run，彼此不会互相取消。
+# R2122：队列串行执行，组名不含源身份；不再用「新派工取消旧派工」，
+# 因为取消会丢掉已完成但尚未提交的分片。matrix 分片同属一个 run。
 concurrency:
-  group: rep-backfill-${{ inputs.source_id }}
-  cancel-in-progress: true
+  group: rep-backfill
+  cancel-in-progress: false
 
 jobs:
   plan:
@@ -80,22 +79,59 @@ jobs:
       shards: ${{ steps.plan.outputs.shards }}
       count: ${{ steps.plan.outputs.count }}
     steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Checkout build helpers (tracking main)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ secrets.TOOLS_REPO }}
+          ref: main
+          token: ${{ secrets.TOOLS_PAT }}
+          path: tools
+
+      - name: Mask source identities
+        uses: ./.github/actions/mask-sources
+
+      - name: Mount working data
+        env:
+          TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
+          TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
+        run: bash .github/scripts/workspace_data.sh checkout
+
       - id: plan
         env:
           SHARDS: ${{ inputs.shards }}
         run: |
           python - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os
+          from pathlib import Path
+          # R2122：作业源来自私有队列首条；这里只输出分片数，不输出源身份。
+          # 队列缺失/为空 ⇒ 0 个分片（正常空转，不报假红）。
+          path = Path("data/quality/rep_backfill_queue.json")
+          jobs = []
+          if path.exists():
+              try:
+                  doc = json.loads(path.read_text(encoding="utf-8"))
+                  jobs = [j for j in (doc.get("jobs") or [])
+                          if isinstance(j, dict)]
+              except (OSError, ValueError) as exc:
+                  print(f"::warning::backfill queue unreadable: {exc}")
+          entry = jobs[0] if jobs else {}
+          raw = os.environ.get("SHARDS") or entry.get("shards") or 4
           # R2032：矩阵上限 12，但下游 --shard-count 必须用夹紧后的 n。
-          # 此前传原始 inputs.shards（如 20），12 个 job 只覆盖 0–11，
-          # 12–19 的键永远没人查，波次越多缺口越隐蔽。
-          n = max(1, min(12, int(os.environ.get("SHARDS") or 1)))
-          print("shards=" + json.dumps(list(range(n))))
-          print("count=" + str(n))
+          n = max(1, min(12, int(raw)))
+          if not jobs:
+              print("::warning::backfill queue is empty; no shards")
+              print("shards=[]")
+              print("count=0")
+          else:
+              print("shards=" + json.dumps(list(range(n))))
+              print("count=" + str(n))
           PY
 
   backfill:
-    name: ${{ inputs.source_id }} shard ${{ matrix.shard }}
+    name: Reputation backfill shard ${{ matrix.shard }}
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -115,6 +151,9 @@ jobs:
           token: ${{ secrets.TOOLS_PAT }}
           path: tools
 
+      - name: Mask source identities
+        uses: ./.github/actions/mask-sources
+
       # 需要 data/quality/reputation_cache.json 来跳过仍新鲜的 IP；
       # 片段也写在同一个工作区快照分支上。
       - name: Mount working data
@@ -128,21 +167,69 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Resolve queued job
+        env:
+          PLAN_SHARDS: ${{ needs.plan.outputs.count }}
+          SHARDS_OVERRIDE: ${{ inputs.shards }}
+          LIMIT_OVERRIDE: ${{ inputs.limit }}
+          TTL_OVERRIDE: ${{ inputs.ttl }}
+          CN_ONLY_OVERRIDE: ${{ inputs.cn_only }}
+          WORKERS_OVERRIDE: ${{ inputs.workers }}
+          DELAY_OVERRIDE: ${{ inputs.delay }}
+          FORCED_OVERRIDE: ${{ inputs.forced }}
+          MAX_429_OVERRIDE: ${{ inputs.max_429 }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          python - <<'PY' >> "$GITHUB_ENV"
+          import json, os
+          from pathlib import Path
+
+          path = Path("data/quality/rep_backfill_queue.json")
+          try:
+              doc = json.loads(path.read_text(encoding="utf-8"))
+          except (OSError, ValueError) as exc:
+              raise SystemExit(f"backfill queue unreadable: {exc}")
+          jobs = [j for j in (doc.get("jobs") or []) if isinstance(j, dict)]
+          if not jobs:
+              raise SystemExit("backfill queue is empty")
+          entry = jobs[0]
+          source = entry.get("source")
+          if not isinstance(source, str) or not source.strip() \
+                  or any(ch in source for ch in "\r\n"):
+              raise SystemExit("backfill queue entry has no usable source")
+
+          def pick(name, default):
+              override = os.environ.get(name + "_OVERRIDE") or ""
+              value = override or entry.get(name.lower())
+              return str(default if value in (None, "") else value)
+
+          def choice(name, default):
+              override = os.environ.get(name + "_OVERRIDE") or "auto"
+              if override != "auto":
+                  return override
+              value = entry.get(name.lower())
+              return str(default if value in (None, "") else value)
+
+          values = {
+              "SOURCE_NAME": source.strip(),
+              # 分片数以 plan 夹紧后的输出为准，覆盖项只影响 plan。
+              "SHARDS": os.environ.get("PLAN_SHARDS") or "1",
+              "LIMIT": pick("limit", 1200),
+              "TTL": pick("ttl", 604800),
+              "WORKERS": pick("workers", ""),
+              "DELAY": pick("delay", ""),
+              "MAX_429": pick("max_429", 60),
+              "CN_ONLY": choice("cn_only", "no"),
+              "FORCED": choice("forced", "yes"),
+              "DRY_RUN": os.environ.get("DRY_RUN") or "no",
+          }
+          for key, value in values.items():
+              print(f"{key}={value}")
+          PY
+
       - name: Backfill slice
         id: backfill
         env:
-          SOURCE_ID: ${{ inputs.source_id }}
-          # Must match the matrix size; use the clamped plan output, not the
-          # raw dispatch input (otherwise shards >= count are never queried).
-          SHARDS: ${{ needs.plan.outputs.count }}
-          LIMIT: ${{ inputs.limit }}
-          TTL: ${{ inputs.ttl }}
-          DRY_RUN: ${{ inputs.dry_run }}
-          CN_ONLY: ${{ inputs.cn_only }}
-          WORKERS: ${{ inputs.workers }}
-          DELAY: ${{ inputs.delay }}
-          FORCED: ${{ inputs.forced }}
-          MAX_429: ${{ inputs.max_429 }}
           SHARD: ${{ matrix.shard }}
         run: |
           extra=()
@@ -177,7 +264,7 @@ jobs:
           fi
           timeout --signal=TERM --kill-after=60s 6300s \
             python tools/scripts/rep_backfill.py \
-              --source-id "$SOURCE_ID" \
+              --source "$SOURCE_NAME" \
               --targets "$targets" \
               --shard-index "$SHARD" \
               --shard-count "$SHARDS" \
@@ -188,13 +275,13 @@ jobs:
       - name: Show fragment summary
         if: always()
         env:
-          SOURCE_ID: ${{ inputs.source_id }}
           SHARD: ${{ matrix.shard }}
         run: |
           python - <<'PY'
           import glob, json, os
-          pattern = ("data/quality/rep_backfill/%s-%s-%s.json"
-                     % (os.environ["SOURCE_ID"], os.environ.get("GITHUB_RUN_ID", "*"),
+          # R2122：片段名中性化，源身份只在私有 meta 内。
+          pattern = ("data/quality/rep_backfill/rep-%s-%s.json"
+                     % (os.environ.get("GITHUB_RUN_ID", "*"),
                         os.environ["SHARD"]))
           paths = glob.glob(pattern)
           if not paths:
@@ -212,8 +299,7 @@ jobs:
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
-          SOURCE_ID: ${{ inputs.source_id }}
           SHARD: ${{ matrix.shard }}
         run: |
           bash .github/scripts/workspace_data.sh commit \
-            "chore(data): rep backfill $SOURCE_ID shard $SHARD ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+            "chore(data): rep backfill shard $SHARD ($(date -u +%Y-%m-%dT%H:%M:%SZ))"

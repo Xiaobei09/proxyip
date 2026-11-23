@@ -61,6 +61,9 @@ jobs:
           token: ${{ secrets.TOOLS_PAT }}
           path: tools
 
+      - name: Mask source identities
+        uses: ./.github/actions/mask-sources
+
       # data/quality 等中间产物挂在私有工作区 data 分支上；本链只读写
       # quality/china.evidence.json，公开侧 data/valid 由上面 checkout 提供。
       - name: Mount working data

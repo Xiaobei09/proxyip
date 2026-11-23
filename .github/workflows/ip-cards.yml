@@ -55,6 +55,9 @@ jobs:
           token: ${{ secrets.TOOLS_PAT }}
           path: tools
 
+      - name: Mask source identities
+        uses: ./.github/actions/mask-sources
+
       # 中间产物只在 CI 工作区挂载；公开仓只保留 valid/output。
       # 本工作流的公开检出在 ./public，故脚本在 public 根内执行。
       - name: Mount working data

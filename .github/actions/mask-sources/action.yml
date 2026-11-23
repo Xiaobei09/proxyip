@@ -1,0 +1,14 @@
+name: Mask source identities
+description: >-
+  Mask every real source name and derived opaque id in the rest of this job's
+  public Actions log. Must run right after the private tools checkout and
+  before any private code or test runs.
+
+runs:
+  using: composite
+  steps:
+    - name: Emit source masks
+      shell: bash
+      # The script prints only `::add-mask::<value>` workflow commands; the
+      # runner consumes them and replaces all later occurrences with `***`.
+      run: python tools/scripts/mask_sources.py
