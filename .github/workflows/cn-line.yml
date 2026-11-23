@@ -1,0 +1,117 @@
+name: CN line evidence
+
+# R2124：独立线路证据轮（CN2/9929/CMIN2/163/169/CMNET 判定）。
+#
+# 为什么单独一条链
+# ----------------
+# 主链（``china-check.yml``）一轮 4–5h，分配给 trace 的配额只有
+# 40（30s/靶节拍）+ 24（MTR），且线路证据按 24h TTL 过期——靠主轮自然
+# 积累，线路覆盖率被结构性地压在个位数百分比。本链只做一件事：对
+# **已发布可达**但还没有线路证据（或只有 unknown）的键，用高配额 trace
+# 补证据，写私有 sidecar ``quality/china.lines.<shard>.json``。
+#
+# 绝不写 ``china.json`` / ``all_cn*``；主链发布前把 sidecar overlay 进
+# ``prev_entries``，由既有的线路携带逻辑带进产物。故本链对公开数据零写入，
+# 只需 ``contents: read``。
+#
+# 调度：每 30 分钟一轮（:09/:39，避开主链 :11/:41、证据轮 :23/:53）。
+# 4 片并行；每片写自己的 sidecar，避免并发 commit 互相覆盖。
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "9,39 * * * *"
+
+permissions:
+  contents: read
+
+# 与其它下游数据链一致：不抢占。线路轮在轮末才提交 sidecar，取消=整轮
+# trace 配额白烧；排队等待的代价远小于丢失一轮证据。
+concurrency:
+  group: cn-line
+  cancel-in-progress: false
+
+jobs:
+  line:
+    name: Line evidence shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    # 脚本内部软截止 1500s（chahu 30s/靶节拍），外层 shell 2100s，
+    # job 40min 给提交留余量。
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    env:
+      PROXYIP_REQUIRE_BUNDLE: "1"
+      CN_LINE_DEADLINE_SECONDS: "1500"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Checkout build helpers (tracking main)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ secrets.TOOLS_REPO }}
+          ref: main
+          token: ${{ secrets.TOOLS_PAT }}
+          path: tools
+
+      - name: Mask source identities
+        uses: ./.github/actions/mask-sources
+
+      - name: Mount working data
+        env:
+          TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
+          TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
+        run: bash .github/scripts/workspace_data.sh checkout
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Refresh line evidence
+        id: line
+        run: |
+          timeout --signal=TERM --kill-after=60s 2100s \
+            python tools/scripts/china_check.py \
+            --source data/valid/all.txt \
+            --cn-line-only \
+            --cn-line-shard "${{ matrix.shard }}/4" \
+            --cn-line-targets 120 \
+            --cn-line-per-source 40
+
+      - name: Show summary
+        if: always()
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          path = Path(f"data/quality/china.lines.{os.environ['SHARD']}.json")
+          if not path.exists():
+              print("line sidecar: absent")
+              raise SystemExit(0)
+          doc = json.loads(path.read_text(encoding="utf-8"))
+          keys = doc.get("keys") or {}
+          evidenced = sum(
+              1 for row in keys.values()
+              if isinstance(row, dict)
+              and (row.get("lines") or row.get("lines_by_carrier")))
+          print(f"line sidecar: ts={doc.get('ts', '?')} "
+                f"keys={len(keys)} evidenced={evidenced}")
+          PY
+
+      # 只推本分片的 sidecar；workspace_data.sh 只重放本 job 改过的路径。
+      # ``always()``：脚本按源增量落盘，硬超时打断时已完成源的证据也要保留。
+      - name: Commit line sidecar
+        if: always()
+        env:
+          TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
+          TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          bash .github/scripts/workspace_data.sh commit \
+            "chore(data): refresh CN line evidence shard $SHARD ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
