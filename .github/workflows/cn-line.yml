@@ -19,9 +19,10 @@ name: CN line evidence
 # 调度：名义每 30 分钟一轮（:09/:39，避开主链 :11/:41、证据轮 :23/:53）。
 # 平台 cron 实测丢弃率很高（同 china-check 的 R351 观测），故轮末由
 # ``dispatch`` job 自派发下一轮；``concurrency`` 串行化保证不会重叠。
-# 24 片矩阵按 ``shards`` 输入裁剪，默认 20 片；每片 150 靶（globalping 80
-# + ipip 20 + mtrsi/mtr 12 + chahu 35 + 两个恢复哨兵 3），单轮约 27–30min。
-# 源顺序由脚本固定为「快源先、chahu 30s/靶节拍最后」，避免软截止饿死新增源。
+# 24 片矩阵按 ``shards`` 输入裁剪，默认 20 片；每片 150 靶（三网 MTR 80
+# + 42 节点 trace 20 + 全站 MTR 12 + 30s/靶节拍 trace 35 + 两个恢复哨兵 3），
+# 单轮约 27–30min。源顺序由脚本固定为「快源先、30s/靶节拍源最后」，
+# 避免软截止饿死新增源。
 on:
   workflow_dispatch:
     inputs:
