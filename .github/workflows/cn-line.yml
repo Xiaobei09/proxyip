@@ -34,7 +34,7 @@ jobs:
   line:
     name: Line evidence shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
-    # 脚本内部软截止 1500s（chahu 30s/靶节拍），外层 shell 2100s，
+    # 脚本内部软截止 1500s（trace 源 30s/靶节拍），外层 shell 2100s，
     # job 40min 给提交留余量。
     timeout-minutes: 40
     strategy:
