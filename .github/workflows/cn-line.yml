@@ -19,11 +19,14 @@ name: CN line evidence
 # 调度：R2132 起自派发链每轮约 8.5min（约 7 轮/h），cron :09/:39 只作
 # 兜底（平台 cron 实测丢弃率很高，同 china-check 的 R351 观测）；
 # ``concurrency`` 串行化保证不会重叠。24 片矩阵按 ``shards`` 输入裁剪，
-# 默认 14 片；每片选 150 靶，实际派工 100 个有效靶位（三网 MTR 80 +
-# 全站 MTR 8 + 30s/靶节拍 trace 12；零产通道已在 R2128 从私有工具注册表
-# 移除）。R2129 起三源并发执行；R2130 把慢源从 46 降到 16，单轮墙钟
-# 从约 24min 降到约 10min；R2132 再降到 12，整轮约 8.5min，以换取
-# 快源的每小时派工量继续放大。
+# 默认 14 片；每片选 360 靶，实际派工 256 个有效靶位（快源 240 +
+# 全站 MTR 8 + 30s/靶节拍 trace 8）。R2138 起快源只对 partial 键打
+# **缺失运营商**的探针（缺 1 家=1 探针、缺 2 家=2），单靶成本 3→1–2，
+# 同一匿名配额可覆盖约 3 倍目标；快源并发 4→12 保持单轮墙钟不变。
+# R2128 已把零产通道从私有工具注册表移除；R2129 起三源并发执行；
+# R2130 把慢源从 46 降到 16，单轮墙钟从约 24min 降到约 10min；R2132
+# 再降到 12、R2134 降到 8，整轮约 7–8min，以换取快源的每小时派工量
+# 继续放大。
 #
 # 为什么是 14 片：账号级同时运行 job 上限 20，主链 3 片 + 质量/出口/本仓
 # 迭代 job 常态占 5–6 个槽位。片数超过可用槽位时矩阵会分两波跑：第二波
@@ -37,13 +40,13 @@ on:
         required: false
         default: "14"
       targets:
-        description: "Targets selected per shard (actual dispatches are capped by source caps; R2132: 100)"
+        description: "Targets selected per shard (actual dispatches are capped by source caps; R2138: 360)"
         required: false
-        default: "150"
+        default: "360"
       per_source:
-        description: "Per-source cap per shard"
+        description: "Per-source cap per shard (R2138: fast source 240 probes)"
         required: false
-        default: "80"
+        default: "240"
       deadline:
         description: "Soft deadline seconds per shard"
         required: false
@@ -137,8 +140,8 @@ jobs:
             --source data/valid/all.txt \
             --cn-line-only \
             --cn-line-shard "${{ matrix.shard }}/${{ inputs.shards || '14' }}" \
-            --cn-line-targets "${{ inputs.targets || '150' }}" \
-            --cn-line-per-source "${{ inputs.per_source || '80' }}"
+            --cn-line-targets "${{ inputs.targets || '360' }}" \
+            --cn-line-per-source "${{ inputs.per_source || '240' }}"
 
       - name: Show summary
         if: always()
@@ -189,8 +192,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.DISPATCH_PAT || secrets.TOOLS_PAT }}
           SHARDS: ${{ inputs.shards || '14' }}
-          TARGETS: ${{ inputs.targets || '150' }}
-          PER_SOURCE: ${{ inputs.per_source || '80' }}
+          TARGETS: ${{ inputs.targets || '360' }}
+          PER_SOURCE: ${{ inputs.per_source || '240' }}
           DEADLINE: ${{ inputs.deadline || '1800' }}
         run: |
           python3 - <<'PY'
@@ -247,8 +250,8 @@ jobs:
               sys.exit(0)
           passthrough = {
               "shards": os.environ.get("SHARDS") or "14",
-              "targets": os.environ.get("TARGETS") or "150",
-              "per_source": os.environ.get("PER_SOURCE") or "80",
+              "targets": os.environ.get("TARGETS") or "360",
+              "per_source": os.environ.get("PER_SOURCE") or "240",
               "deadline": os.environ.get("DEADLINE") or "1800",
               "dispatch_next": "true",
           }
