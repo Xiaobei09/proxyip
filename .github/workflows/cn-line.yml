@@ -58,9 +58,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  plan:
+    name: Plan shards
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.gen.outputs.shards }}
+    steps:
+      - id: gen
+        env:
+          COUNT: ${{ inputs.shards || '12' }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          raw = os.environ.get("COUNT") or "12"
+          try:
+              n = int(raw)
+          except ValueError:
+              n = 12
+          n = max(1, min(24, n))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write("shards=" + json.dumps(list(range(n))) + "\n")
+          print(f"plan shards: {n}")
+          PY
+
   line:
     name: Line evidence shard ${{ matrix.shard }}
-    if: ${{ matrix.shard < fromJSON(inputs.shards || '12') }}
+    needs: plan
     runs-on: ubuntu-latest
     # 脚本内部软截止 1500s（trace 源 30s/靶节拍），外层 shell 2100s，
     # job 40min 给提交留余量。
@@ -68,8 +92,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
-                12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     env:
       PROXYIP_REQUIRE_BUNDLE: "1"
       CN_LINE_DEADLINE_SECONDS: ${{ inputs.deadline || '1500' }}
