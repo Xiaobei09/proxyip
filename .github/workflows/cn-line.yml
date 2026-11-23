@@ -19,20 +19,20 @@ name: CN line evidence
 # 调度：名义每 30 分钟一轮（:09/:39，避开主链 :11/:41、证据轮 :23/:53）。
 # 平台 cron 实测丢弃率很高（同 china-check 的 R351 观测），故轮末由
 # ``dispatch`` job 自派发下一轮；``concurrency`` 串行化保证不会重叠。
-# 24 片矩阵按 ``shards`` 输入裁剪，默认 12 片；每片 169 靶（globalping 80
-# + biuping 40 + ipip 6 + mtrsi 3 + chahu 40），单轮约 25–30min。源顺序由
-# 脚本固定为「快源先、chahu 30s/靶节拍最后」，避免软截止饿死新增源。
+# 24 片矩阵按 ``shards`` 输入裁剪，默认 20 片；每片 150 靶（globalping 80
+# + ipip 20 + mtrsi/mtr 12 + chahu 35 + 两个恢复哨兵 3），单轮约 27–30min。
+# 源顺序由脚本固定为「快源先、chahu 30s/靶节拍最后」，避免软截止饿死新增源。
 on:
   workflow_dispatch:
     inputs:
       shards:
         description: "Number of shards to run (1-24)"
         required: false
-        default: "12"
+        default: "20"
       targets:
         description: "Targets per shard"
         required: false
-        default: "169"
+        default: "150"
       per_source:
         description: "Per-source cap per shard"
         required: false
@@ -40,7 +40,7 @@ on:
       deadline:
         description: "Soft deadline seconds per shard"
         required: false
-        default: "1500"
+        default: "1800"
       dispatch_next:
         description: "Self-dispatch next round (true/false)"
         required: false
@@ -66,16 +66,16 @@ jobs:
     steps:
       - id: gen
         env:
-          COUNT: ${{ inputs.shards || '12' }}
+          COUNT: ${{ inputs.shards || '20' }}
         run: |
           python3 - <<'PY'
           import json, os
 
-          raw = os.environ.get("COUNT") or "12"
+          raw = os.environ.get("COUNT") or "20"
           try:
               n = int(raw)
           except ValueError:
-              n = 12
+              n = 20
           n = max(1, min(24, n))
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write("shards=" + json.dumps(list(range(n))) + "\n")
@@ -86,7 +86,7 @@ jobs:
     name: Line evidence shard ${{ matrix.shard }}
     needs: plan
     runs-on: ubuntu-latest
-    # 脚本内部软截止 1500s（trace 源 30s/靶节拍），外层 shell 2100s，
+    # 脚本内部软截止 1800s（trace 源 30s/靶节拍），外层 shell 2100s，
     # job 40min 给提交留余量。
     timeout-minutes: 40
     strategy:
@@ -95,7 +95,7 @@ jobs:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     env:
       PROXYIP_REQUIRE_BUNDLE: "1"
-      CN_LINE_DEADLINE_SECONDS: ${{ inputs.deadline || '1500' }}
+      CN_LINE_DEADLINE_SECONDS: ${{ inputs.deadline || '1800' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -129,8 +129,8 @@ jobs:
             python tools/scripts/china_check.py \
             --source data/valid/all.txt \
             --cn-line-only \
-            --cn-line-shard "${{ matrix.shard }}/${{ inputs.shards || '12' }}" \
-            --cn-line-targets "${{ inputs.targets || '169' }}" \
+            --cn-line-shard "${{ matrix.shard }}/${{ inputs.shards || '20' }}" \
+            --cn-line-targets "${{ inputs.targets || '150' }}" \
             --cn-line-per-source "${{ inputs.per_source || '80' }}"
 
       - name: Show summary
@@ -181,10 +181,10 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.DISPATCH_PAT || secrets.TOOLS_PAT }}
-          SHARDS: ${{ inputs.shards || '12' }}
-          TARGETS: ${{ inputs.targets || '169' }}
+          SHARDS: ${{ inputs.shards || '20' }}
+          TARGETS: ${{ inputs.targets || '150' }}
           PER_SOURCE: ${{ inputs.per_source || '80' }}
-          DEADLINE: ${{ inputs.deadline || '1500' }}
+          DEADLINE: ${{ inputs.deadline || '1800' }}
         run: |
           python3 - <<'PY'
           import datetime, json, os, subprocess, sys
@@ -239,10 +239,10 @@ jobs:
               print(f"24h 内已派发 {recent} 次，达到上限 {DAILY_CAP}，跳过")
               sys.exit(0)
           passthrough = {
-              "shards": os.environ.get("SHARDS") or "12",
-              "targets": os.environ.get("TARGETS") or "169",
+              "shards": os.environ.get("SHARDS") or "20",
+              "targets": os.environ.get("TARGETS") or "150",
               "per_source": os.environ.get("PER_SOURCE") or "80",
-              "deadline": os.environ.get("DEADLINE") or "1500",
+              "deadline": os.environ.get("DEADLINE") or "1800",
               "dispatch_next": "true",
           }
           # gh workflow run 的 -f 必须逐对传，不能用 "k=v" 位置参数。
