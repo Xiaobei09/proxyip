@@ -198,7 +198,7 @@ jobs:
 
           WF = "cn-line.yml"
           MIN_GAP_MIN = 3        # R2132 单轮约 8.5min；3min 只防同分钟重复派发
-          DAILY_CAP = 200        # R2130 约 5–6 轮/h；上限只防失控，不限制正常推进
+          DAILY_CAP = 200        # R2132 约 7 轮/h；上限只防失控，不限制正常推进
           fmt = "%Y-%m-%dT%H:%M:%SZ"
           repo = os.environ["GITHUB_REPOSITORY"]
           cur = os.environ["GITHUB_RUN_ID"]
