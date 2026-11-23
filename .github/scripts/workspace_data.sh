@@ -444,8 +444,12 @@ commit() {
   fi
 
   local attempts old_sha commit_sha tree base_china
+  # R2137：分片并发提交同一 data 分支时，5 次重试在 14 片同分钟提交下
+  # 仍会连续输掉租约（run 45274414629 分片 11 实测 5 连败）。提高到 12 次
+  # 并加 5–11s 抖动，让重试窗口覆盖其他分片的提交节拍；总等待仍 <2min。
+  local max_attempts="${WORKSPACE_COMMIT_ATTEMPTS:-12}"
   base_china="$(cat "$(china_base_path)" 2>/dev/null || true)"
-  for attempts in 1 2 3 4 5; do
+  for ((attempts = 1; attempts <= max_attempts; attempts++)); do
     local state
     remote_state
     state=$?
@@ -519,10 +523,10 @@ commit() {
         return 0
       fi
     fi
-    log "workspace data push attempt $attempts failed; refetching and retrying..."
-    sleep 5
+    log "workspace data push attempt $attempts/$max_attempts failed; refetching and retrying..."
+    sleep $((5 + RANDOM % 7))
   done
-  log "::error::workspace data push failed after 5 attempts" >&2
+  log "::error::workspace data push failed after $max_attempts attempts" >&2
   return 1
 }
 
