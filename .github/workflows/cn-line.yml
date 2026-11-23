@@ -15,7 +15,8 @@ name: CN line evidence
 # 只需 ``contents: read``。
 #
 # 调度：每 30 分钟一轮（:09/:39，避开主链 :11/:41、证据轮 :23/:53）。
-# 4 片并行；每片写自己的 sidecar，避免并发 commit 互相覆盖。
+# 12 片并行；每片写自己的 sidecar，避免并发 commit 互相覆盖。每片仍只跑
+# 4 个线路源的 67 个靶（约 25 分钟），扩片只增加并行额度，不拉长单轮。
 on:
   workflow_dispatch:
   schedule:
@@ -40,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     env:
       PROXYIP_REQUIRE_BUNDLE: "1"
       CN_LINE_DEADLINE_SECONDS: "1500"
@@ -77,7 +78,7 @@ jobs:
             python tools/scripts/china_check.py \
             --source data/valid/all.txt \
             --cn-line-only \
-            --cn-line-shard "${{ matrix.shard }}/4" \
+            --cn-line-shard "${{ matrix.shard }}/12" \
             --cn-line-targets 120 \
             --cn-line-per-source 40
 
@@ -113,5 +114,8 @@ jobs:
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
           SHARD: ${{ matrix.shard }}
         run: |
+          # 12 片会在同一分钟内提交同一快照分支；按分片错开几秒，
+          # 降低 force-with-lease 冲突概率（脚本本身仍有 5 次重试）。
+          sleep $((SHARD * 3))
           bash .github/scripts/workspace_data.sh commit \
             "chore(data): refresh CN line evidence shard $SHARD ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
