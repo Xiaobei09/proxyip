@@ -170,11 +170,21 @@ jobs:
 
       - name: Audit entry CC labels
         # R325：审计步。早测红时跳过就看不到本轮 CC 标注的审计结论。
+        # R2126：审计会先读私有队列的 entry_geo_multi 作业，把入口/出口有
+        # 分歧且多源证据不足的 IP 排到补测最前。
+        id: entry_audit
         if: always() && steps.gate.outputs.skip != 'true'
         continue-on-error: true
         env:
           EXIT_GEO_LOCAL_DB_DIR: ${{ runner.temp }}/geoip
         run: python tools/scripts/audit_entry_cc.py --timeout 20 --multi-budget 240 --multi-workers 12
+
+      - name: Build entry/exit remediation queue
+        # R2126：审计产物 → 私有任务队列（data/quality/entry_exit_queue.json）。
+        # 队列只落 data 分支，不进入公开报告；缺审计/坏产物时 no-op。
+        if: always() && steps.gate.outputs.skip != 'true' && steps.entry_audit.outcome == 'success'
+        continue-on-error: true
+        run: python tools/scripts/build_entry_exit_queue.py --data-dir data
 
       # 图表/统计改由专职 stats 工作流在本链成功后统一重建（单一写入者）
 
