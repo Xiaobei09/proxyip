@@ -130,7 +130,7 @@ jobs:
             --source data/valid/all.txt \
             --cn-line-only \
             --cn-line-shard "${{ matrix.shard }}/${{ inputs.shards || '12' }}" \
-            --cn-line-targets "${{ inputs.targets || '240' }}" \
+            --cn-line-targets "${{ inputs.targets || '169' }}" \
             --cn-line-per-source "${{ inputs.per_source || '80' }}"
 
       - name: Show summary
