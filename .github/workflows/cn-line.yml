@@ -16,13 +16,14 @@ name: CN line evidence
 # ``prev_entries``，由既有的线路携带逻辑带进产物。故本链对公开数据零写入，
 # 只需 ``contents: read``。
 #
-# 调度：R2130 起自派发链每轮约 10min，cron :09/:39 只作兜底（平台 cron
-# 实测丢弃率很高，同 china-check 的 R351 观测）；``concurrency`` 串行化
-# 保证不会重叠。24 片矩阵按 ``shards`` 输入裁剪，默认 14 片；每片选 150
-# 靶，实际派工 104 个有效靶位（三网 MTR 80 + 全站 MTR 8 + 30s/靶节拍
-# trace 16；零产通道已在 R2128 从私有工具注册表移除）。R2129 起三源
-# 并发执行；R2130 把 chahu 从 46 降到 16，单轮墙钟从约 24min 降到约
-# 10min，以换取 globalping 快源的每小时派工量翻倍。
+# 调度：R2132 起自派发链每轮约 8.5min（约 7 轮/h），cron :09/:39 只作
+# 兜底（平台 cron 实测丢弃率很高，同 china-check 的 R351 观测）；
+# ``concurrency`` 串行化保证不会重叠。24 片矩阵按 ``shards`` 输入裁剪，
+# 默认 14 片；每片选 150 靶，实际派工 100 个有效靶位（三网 MTR 80 +
+# 全站 MTR 8 + 30s/靶节拍 trace 12；零产通道已在 R2128 从私有工具注册表
+# 移除）。R2129 起三源并发执行；R2130 把 chahu 从 46 降到 16，单轮墙钟
+# 从约 24min 降到约 10min；R2132 再降到 12，整轮约 8.5min，以换取
+# globalping 快源的每小时派工量继续放大。
 #
 # 为什么是 14 片：账号级同时运行 job 上限 20，主链 3 片 + 质量/出口/本仓
 # 迭代 job 常态占 5–6 个槽位。片数超过可用槽位时矩阵会分两波跑：第二波
@@ -36,7 +37,7 @@ on:
         required: false
         default: "14"
       targets:
-        description: "Targets selected per shard (actual dispatches are capped by source caps; R2130: 104)"
+        description: "Targets selected per shard (actual dispatches are capped by source caps; R2132: 100)"
         required: false
         default: "150"
       per_source:
@@ -196,7 +197,7 @@ jobs:
           import datetime, json, os, subprocess, sys
 
           WF = "cn-line.yml"
-          MIN_GAP_MIN = 3        # R2130 单轮约 10min；3min 只防同分钟重复派发
+          MIN_GAP_MIN = 3        # R2132 单轮约 8.5min；3min 只防同分钟重复派发
           DAILY_CAP = 200        # R2130 约 5–6 轮/h；上限只防失控，不限制正常推进
           fmt = "%Y-%m-%dT%H:%M:%SZ"
           repo = os.environ["GITHUB_REPOSITORY"]
