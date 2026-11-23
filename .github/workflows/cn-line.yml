@@ -1,24 +1,50 @@
 name: CN line evidence
 
 # R2124：独立线路证据轮（CN2/9929/CMIN2/163/169/CMNET 判定）。
+# R2127：吞吐扩容 + 自派发，目标是把 CN 可达键的线路覆盖率从个位数
+# 推到 90% 以上，并补齐三网逐运营商证据。
 #
 # 为什么单独一条链
 # ----------------
 # 主链（``china-check.yml``）一轮 4–5h，分配给 trace 的配额只有
 # 40（30s/靶节拍）+ 24（MTR），且线路证据按 24h TTL 过期——靠主轮自然
 # 积累，线路覆盖率被结构性地压在个位数百分比。本链只做一件事：对
-# **已发布可达**但还没有线路证据（或只有 unknown）的键，用高配额 trace
-# 补证据，写私有 sidecar ``quality/china.lines.<shard>.json``。
+# **已发布可达**但还没有线路证据（或只有 unknown / 缺运营商）的键，
+# 用高配额 trace 补证据，写私有 sidecar ``quality/china.lines.<shard>.json``。
 #
 # 绝不写 ``china.json`` / ``all_cn*``；主链发布前把 sidecar overlay 进
 # ``prev_entries``，由既有的线路携带逻辑带进产物。故本链对公开数据零写入，
 # 只需 ``contents: read``。
 #
-# 调度：每 30 分钟一轮（:09/:39，避开主链 :11/:41、证据轮 :23/:53）。
-# 12 片并行；每片写自己的 sidecar，避免并发 commit 互相覆盖。每片仍只跑
-# 4 个线路源的 67 个靶（约 25 分钟），扩片只增加并行额度，不拉长单轮。
+# 调度：名义每 30 分钟一轮（:09/:39，避开主链 :11/:41、证据轮 :23/:53）。
+# 平台 cron 实测丢弃率很高（同 china-check 的 R351 观测），故轮末由
+# ``dispatch`` job 自派发下一轮；``concurrency`` 串行化保证不会重叠。
+# 24 片矩阵按 ``shards`` 输入裁剪，默认 12 片；每片 169 靶（globalping 80
+# + biuping 40 + ipip 6 + mtrsi 3 + chahu 40），单轮约 25–30min。源顺序由
+# 脚本固定为「快源先、chahu 30s/靶节拍最后」，避免软截止饿死新增源。
 on:
   workflow_dispatch:
+    inputs:
+      shards:
+        description: "Number of shards to run (1-24)"
+        required: false
+        default: "12"
+      targets:
+        description: "Targets per shard"
+        required: false
+        default: "169"
+      per_source:
+        description: "Per-source cap per shard"
+        required: false
+        default: "80"
+      deadline:
+        description: "Soft deadline seconds per shard"
+        required: false
+        default: "1500"
+      dispatch_next:
+        description: "Self-dispatch next round (true/false)"
+        required: false
+        default: "true"
   schedule:
     - cron: "9,39 * * * *"
 
@@ -34,6 +60,7 @@ concurrency:
 jobs:
   line:
     name: Line evidence shard ${{ matrix.shard }}
+    if: ${{ matrix.shard < fromJSON(inputs.shards || '12') }}
     runs-on: ubuntu-latest
     # 脚本内部软截止 1500s（trace 源 30s/靶节拍），外层 shell 2100s，
     # job 40min 给提交留余量。
@@ -41,10 +68,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+                12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
     env:
       PROXYIP_REQUIRE_BUNDLE: "1"
-      CN_LINE_DEADLINE_SECONDS: "1500"
+      CN_LINE_DEADLINE_SECONDS: ${{ inputs.deadline || '1500' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -78,9 +106,9 @@ jobs:
             python tools/scripts/china_check.py \
             --source data/valid/all.txt \
             --cn-line-only \
-            --cn-line-shard "${{ matrix.shard }}/12" \
-            --cn-line-targets 120 \
-            --cn-line-per-source 40
+            --cn-line-shard "${{ matrix.shard }}/${{ inputs.shards || '12' }}" \
+            --cn-line-targets "${{ inputs.targets || '240' }}" \
+            --cn-line-per-source "${{ inputs.per_source || '80' }}"
 
       - name: Show summary
         if: always()
@@ -114,8 +142,92 @@ jobs:
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
           SHARD: ${{ matrix.shard }}
         run: |
-          # 12 片会在同一分钟内提交同一快照分支；按分片错开几秒，
+          # 24 片会在同一分钟内提交同一快照分支；按分片错开几秒，
           # 降低 force-with-lease 冲突概率（脚本本身仍有 5 次重试）。
-          sleep $((SHARD * 3))
+          sleep $((SHARD * 2))
           bash .github/scripts/workspace_data.sh commit \
             "chore(data): refresh CN line evidence shard $SHARD ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+
+  dispatch:
+    name: Dispatch next round
+    needs: line
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.dispatch_next != 'false') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Self-dispatch next round
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.DISPATCH_PAT || secrets.TOOLS_PAT }}
+          SHARDS: ${{ inputs.shards || '12' }}
+          TARGETS: ${{ inputs.targets || '169' }}
+          PER_SOURCE: ${{ inputs.per_source || '80' }}
+          DEADLINE: ${{ inputs.deadline || '1500' }}
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os, subprocess, sys
+
+          WF = "cn-line.yml"
+          MIN_GAP_MIN = 10       # 单轮实际 25–35min；10min 只防同分钟重复派发
+          DAILY_CAP = 48         # 名义 2 轮/h；实际受单轮时长与平台调度约束
+          fmt = "%Y-%m-%dT%H:%M:%SZ"
+          repo = os.environ["GITHUB_REPOSITORY"]
+          cur = os.environ["GITHUB_RUN_ID"]
+
+          def gh(*args):
+              return subprocess.run(["gh", *args], capture_output=True,
+                                    text=True)
+
+          p = gh("run", "list", "--workflow", WF, "--repo", repo,
+                 "--limit", "50",
+                 "--json", "databaseId,createdAt,event,conclusion")
+          if p.returncode != 0:
+              print("::warning::自派发前置查询失败，跳过: "
+                    + p.stderr.strip()[:200])
+              sys.exit(0)
+          runs = sorted(json.loads(p.stdout), key=lambda r: r["createdAt"])
+          me = next((r for r in runs
+                     if str(r["databaseId"]) == cur), None)
+          if me is None:
+              print("本轮不在 run 列表（分页/延迟），跳过自派发")
+              sys.exit(0)
+          now = datetime.datetime.now(datetime.timezone.utc)
+          prev = [r for r in runs if r["createdAt"] < me["createdAt"]]
+          if prev:
+              prev_run = prev[-1]
+              gap_min = (now - datetime.datetime.strptime(
+                  prev_run["createdAt"], fmt).replace(
+                      tzinfo=datetime.timezone.utc)).total_seconds() / 60
+              if gap_min < MIN_GAP_MIN:
+                  print(f"距上一轮开始 {gap_min:.1f}min < {MIN_GAP_MIN}min，"
+                        "跳过自派发")
+                  sys.exit(0)
+          day_ago = now - datetime.timedelta(hours=24)
+          recent = 0
+          for r in runs:
+              try:
+                  ts = datetime.datetime.strptime(
+                      r["createdAt"], fmt).replace(
+                          tzinfo=datetime.timezone.utc)
+              except ValueError:
+                  continue
+              if ts >= day_ago and r.get("event") == "workflow_dispatch":
+                  recent += 1
+          if recent >= DAILY_CAP:
+              print(f"24h 内已派发 {recent} 次，达到上限 {DAILY_CAP}，跳过")
+              sys.exit(0)
+          passthrough = {
+              "shards": os.environ.get("SHARDS") or "12",
+              "targets": os.environ.get("TARGETS") or "169",
+              "per_source": os.environ.get("PER_SOURCE") or "80",
+              "deadline": os.environ.get("DEADLINE") or "1500",
+              "dispatch_next": "true",
+          }
+          # gh workflow run 的 -f 必须逐对传，不能用 "k=v" 位置参数。
+          d = gh("workflow", "run", WF, "--repo", repo,
+                 *[part for k, v in passthrough.items()
+                   for part in ("-f", f"{k}={v}")])
+          if d.returncode != 0:
+              print("::warning::自派发失败: " + d.stderr.strip()[:200])
+          else:
+              print("已自派发下一轮 CN line evidence")
+          PY
