@@ -19,17 +19,22 @@ name: CN line evidence
 # 调度：名义每 30 分钟一轮（:09/:39，避开主链 :11/:41、证据轮 :23/:53）。
 # 平台 cron 实测丢弃率很高（同 china-check 的 R351 观测），故轮末由
 # ``dispatch`` job 自派发下一轮；``concurrency`` 串行化保证不会重叠。
-# 24 片矩阵按 ``shards`` 输入裁剪，默认 20 片；每片 150 靶（三网 MTR 80
+# 24 片矩阵按 ``shards`` 输入裁剪，默认 14 片；每片 150 靶（三网 MTR 80
 # + 42 节点 trace 20 + 全站 MTR 12 + 30s/靶节拍 trace 35 + 两个恢复哨兵 3），
 # 单轮约 27–30min。源顺序由脚本固定为「快源先、30s/靶节拍源最后」，
 # 避免软截止饿死新增源。
+#
+# 为什么是 14 片：账号级同时运行 job 上限 20，主链 3 片 + 质量/出口/本仓
+# 迭代 job 常态占 5–6 个槽位。片数超过可用槽位时矩阵会分两波跑：第二波
+# 要等第一波整片结束才启动，单轮墙钟翻倍而吞吐不变；14 片能一波跑完，
+# 单轮 ~27min，吞吐反而高于 20 片两波 ~55min。
 on:
   workflow_dispatch:
     inputs:
       shards:
-        description: "Number of shards to run (1-24)"
+        description: "Number of shards to run (1-24; 14 fits the account's 20-job slot budget)"
         required: false
-        default: "20"
+        default: "14"
       targets:
         description: "Targets per shard"
         required: false
@@ -67,16 +72,16 @@ jobs:
     steps:
       - id: gen
         env:
-          COUNT: ${{ inputs.shards || '20' }}
+          COUNT: ${{ inputs.shards || '14' }}
         run: |
           python3 - <<'PY'
           import json, os
 
-          raw = os.environ.get("COUNT") or "20"
+          raw = os.environ.get("COUNT") or "14"
           try:
               n = int(raw)
           except ValueError:
-              n = 20
+              n = 14
           n = max(1, min(24, n))
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write("shards=" + json.dumps(list(range(n))) + "\n")
@@ -130,7 +135,7 @@ jobs:
             python tools/scripts/china_check.py \
             --source data/valid/all.txt \
             --cn-line-only \
-            --cn-line-shard "${{ matrix.shard }}/${{ inputs.shards || '20' }}" \
+            --cn-line-shard "${{ matrix.shard }}/${{ inputs.shards || '14' }}" \
             --cn-line-targets "${{ inputs.targets || '150' }}" \
             --cn-line-per-source "${{ inputs.per_source || '80' }}"
 
@@ -182,7 +187,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.DISPATCH_PAT || secrets.TOOLS_PAT }}
-          SHARDS: ${{ inputs.shards || '20' }}
+          SHARDS: ${{ inputs.shards || '14' }}
           TARGETS: ${{ inputs.targets || '150' }}
           PER_SOURCE: ${{ inputs.per_source || '80' }}
           DEADLINE: ${{ inputs.deadline || '1800' }}
@@ -240,7 +245,7 @@ jobs:
               print(f"24h 内已派发 {recent} 次，达到上限 {DAILY_CAP}，跳过")
               sys.exit(0)
           passthrough = {
-              "shards": os.environ.get("SHARDS") or "20",
+              "shards": os.environ.get("SHARDS") or "14",
               "targets": os.environ.get("TARGETS") or "150",
               "per_source": os.environ.get("PER_SOURCE") or "80",
               "deadline": os.environ.get("DEADLINE") or "1800",
