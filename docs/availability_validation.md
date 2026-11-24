@@ -26,7 +26,7 @@
 | 综合最优 | [build-good.yml](https://github.com/Xiaobei09/proxyip/actions/workflows/build-good.yml) | `data/valid/all_good*.txt`、`all_premium*.txt` |
 | 大陆可达 | [china-check.yml](https://github.com/Xiaobei09/proxyip/actions/workflows/china-check.yml) | `data/valid/all_cn*.txt`、`data/quality/china.json` |
 | 运营商证据 | [cn-evidence.yml](https://github.com/Xiaobei09/proxyip/actions/workflows/cn-evidence.yml) | 私有工作区 `data/quality/china.evidence.json`（证据 sidecar；由大陆可达轮 overlay，不写公开清单） |
-| 线路证据 | [cn-line.yml](https://github.com/Xiaobei09/proxyip/actions/workflows/cn-line.yml) | 私有工作区 `data/quality/china.lines.<分片>.json`（CN2/9929/CMIN2/163/169/CMNET 线路 sidecar；由大陆可达轮 overlay，不写公开清单） |
+| 线路证据 | [cn-line.yml](https://github.com/Xiaobei09/proxyip/actions/workflows/cn-line.yml) | 私有工作区 `data/quality/china.lines.<分片>.json`（GIA/CN2/9929/CMIN2/163/169/CMNET 及 CTG/CMI/CUG/CERNET/CSTNET 线路 sidecar；由大陆可达轮 overlay，不写公开清单） |
 | 深度测速 | [deep-speed.yml](https://github.com/Xiaobei09/proxyip/actions/workflows/deep-speed.yml) | `data/valid/speed.json` |
 | 出口地理 | [exit-family.yml](https://github.com/Xiaobei09/proxyip/actions/workflows/exit-family.yml) / [annotate-classify.yml](https://github.com/Xiaobei09/proxyip/actions/workflows/annotate-classify.yml) | `data/quality/exit_family.json`、`data/quality/` |
 | 统计出图 | [stats.yml](https://github.com/Xiaobei09/proxyip/actions/workflows/stats.yml) | `data/output/stats.json`、`chart_*.svg` |
@@ -127,16 +127,19 @@
 ## 线路判定（mtr/路由证据，2026-10-18 起）
 
 CN 侧路由追踪通道的回包在「轨迹抵达目标」时附带**线路类型打标**：对逐跳 ASN
-证据（AS4809 / AS9929 / AS58807 / AS4134 / AS4837 / AS9808 / AS56048 等）判定
-CN2 / 9929 / CMIN2 / 163 / 169 / CMNET。R2121 起对**只回跳 IP、不回 ASN** 的
+证据判定 `gia`/`cn2`/`u9929`/`cmin2`/`163`/`u169`/`cmnet`，以及国际/科教骨干
+`ctg`（AS23764）/`cmi`（AS58453）/`cug`（AS10099）/`cernet`（AS4538、
+AS23910）/`cstnet`（AS7497）。R2121 起对**只回跳 IP、不回 ASN** 的
 站点补一层保守兜底：按三网骨干注册地址块（`59.43.0.0/16`→CN2、
 `218.105.0.0/16`→9929、`202.97.0.0/16`→163、`219.158.0.0/16`→169、
 `221.183.0.0/16`→CMNET）计票；精品优先于同路径普通接入段，未列出的地址块
 仍记 `unknown`。多骨干并存记 `mixed`，无证据记
 `unknown`（**绝不猜**——`unknown` 只表示无证据，不等于普通线）。判定在 CN 节点侧
 执行，**同时覆盖电信/联通/移动三家运营商**，逐节点计票（`lines` 字段，进入 CN
-检查点证据与聚合产物）。CN2 的 GIA/GT 细分需要末站独立证据，当前统一记
-CN2，不冒充 GIA。跳证据的实地形状已确认：ASN 以**列表**给出（如
+检查点证据与聚合产物）。R2140 起 GIA 从 CN2 拆出：路径出现 `59.43.0.0/16`
+且没有任何 `202.97.0.0/16` 国内骨干跳才记 `gia`（AS4134 本地接入跳不否定
+GIA），否则仍记 `cn2`；只有 AS4809、没有 59.43 跳的路径不冒充 GIA。跳证据
+的实地形状已确认：ASN 以**列表**给出（如
 `["AS58466","AS4134"]`，2026-10-18 活体抓取），分类器逐项处理。R1776 起该
 打标已随 `china.json` 条目发布：`lines` 为 `{线路: 票数}` 聚合，
 `lines_by_carrier` 为逐运营商 `{运营商: {线路: 票数}}`（只含三网）；无路由
