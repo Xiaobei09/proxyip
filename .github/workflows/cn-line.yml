@@ -28,6 +28,11 @@ name: CN line evidence
 # 再降到 12、R2134 降到 8，整轮约 7–8min，以换取快源的每小时派工量
 # 继续放大。
 #
+# R2141：``workflow_dispatch`` 新增 ``force_tags``（一次性核对，如 ``cn2``）。
+# 命中标签的新鲜键也无视 24h TTL 重测并排到队首；自派发**不继承**该输入，
+# 且会把分片/靶数重置为正常默认值。用于 GIA 拆分上线后抽检 CN2 路径，
+# 正常轮次留空。
+#
 # 为什么是 14 片：账号级同时运行 job 上限 20，主链 3 片 + 质量/出口/本仓
 # 迭代 job 常态占 5–6 个槽位。片数超过可用槽位时矩阵会分两波跑：第二波
 # 要等第一波整片结束才启动，单轮墙钟翻倍而吞吐不变；14 片能一波跑完，
@@ -55,6 +60,10 @@ on:
         description: "Self-dispatch next round (true/false)"
         required: false
         default: "true"
+      force_tags:
+        description: "One-shot review: re-probe fresh keys carrying these tags (comma-separated, e.g. cn2). Self-dispatch does NOT forward it"
+        required: false
+        default: ""
   schedule:
     - cron: "9,39 * * * *"
 
@@ -106,6 +115,7 @@ jobs:
     env:
       PROXYIP_REQUIRE_BUNDLE: "1"
       CN_LINE_DEADLINE_SECONDS: ${{ inputs.deadline || '1800' }}
+      CN_LINE_FORCE_TAGS: ${{ inputs.force_tags || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -135,13 +145,18 @@ jobs:
       - name: Refresh line evidence
         id: line
         run: |
+          FORCE_ARGS=()
+          if [ -n "${CN_LINE_FORCE_TAGS:-}" ]; then
+            FORCE_ARGS+=(--cn-line-force-tag "${CN_LINE_FORCE_TAGS}")
+          fi
           timeout --signal=TERM --kill-after=60s 2100s \
             python tools/scripts/china_check.py \
             --source data/valid/all.txt \
             --cn-line-only \
             --cn-line-shard "${{ matrix.shard }}/${{ inputs.shards || '14' }}" \
             --cn-line-targets "${{ inputs.targets || '360' }}" \
-            --cn-line-per-source "${{ inputs.per_source || '240' }}"
+            --cn-line-per-source "${{ inputs.per_source || '240' }}" \
+            "${FORCE_ARGS[@]}"
 
       - name: Show summary
         if: always()
@@ -195,6 +210,7 @@ jobs:
           TARGETS: ${{ inputs.targets || '360' }}
           PER_SOURCE: ${{ inputs.per_source || '240' }}
           DEADLINE: ${{ inputs.deadline || '1800' }}
+          FORCE_TAGS: ${{ inputs.force_tags || '' }}
         run: |
           python3 - <<'PY'
           import datetime, json, os, subprocess, sys
@@ -255,6 +271,11 @@ jobs:
               "deadline": os.environ.get("DEADLINE") or "1800",
               "dispatch_next": "true",
           }
+          if os.environ.get("FORCE_TAGS"):
+              # R2141：force_tags 是**一次性核对**，不随自派发继承；下一轮
+              # 强制回到正常吞吐，避免抽样轮的小分片/小靶数拖慢整条链。
+              passthrough.update(
+                  shards="14", targets="360", per_source="240")
           # gh workflow run 的 -f 必须逐对传，不能用 "k=v" 位置参数。
           d = gh("workflow", "run", WF, "--repo", repo,
                  *[part for k, v in passthrough.items()
