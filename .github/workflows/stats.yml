@@ -84,7 +84,7 @@ jobs:
           python-version: "3.11"
 
       # R700：``export`` 必须先于 ``generate_stats``——后者在
-      # ``collect_exit_coverage`` 里把 ``all.txt`` 的 ⇄/⇋ 标记与 ``all.json``
+      # ``collect_exit_coverage`` 里把 ``all.txt`` 的 SS/SD/CD/CP/CM 形态标记（R2162）与 ``all.json``
       # 的 ``real_exit.multi_*`` 做「同宇宙对账」（R685）；若 stats 先跑，它读到的
       # ``all.json`` 恒为**上一轮**产物、与本轮 ``all.txt`` 系统性错配（实测
       # 13:55 ``exit_multi_ip_published=101`` vs ``exit_marked_multi_exit=136``，
