@@ -103,6 +103,35 @@ jobs:
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
         run: bash .github/scripts/workspace_data.sh checkout
 
+      # R2158：轮换由调度自持——私有队列空了就从注册表重新派生一整轮
+      # 「每源 × 每可达出口，3 天窗口」队列，无需人工写入私有 data 分支。
+      # 源名只写进私有队列文件；生成器的 stderr 只打聚合计数（无源身份），
+      # mask-sources 已在前一步就位，公开日志里不会出现任何源名。
+      # 手动派工不改队列：派生只属于 schedule 的自动轮换语义。
+      - name: Ensure rotation queue
+        if: github.event_name == 'schedule'
+        env:
+          TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
+          TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
+        run: |
+          queue=data/quality/rep_backfill_queue.json
+          need=0
+          if [ ! -s "$queue" ]; then
+            need=1
+          else
+            n=$(python -c 'import json,sys; print(len(json.load(open(sys.argv[1])).get("jobs") or []))' "$queue" 2>/dev/null || echo 0)
+            [ "$n" = "0" ] && need=1
+          fi
+          if [ "$need" = "1" ]; then
+            python tools/scripts/rep_rotation.py \
+              --targets data/valid/all.json \
+              --out "$queue"
+            bash .github/scripts/workspace_data.sh commit \
+              "chore(data): regenerate reputation rotation queue ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+          else
+            echo "rotation queue present; no regeneration"
+          fi
+
       - id: plan
         env:
           SHARDS: ${{ inputs.shards }}
