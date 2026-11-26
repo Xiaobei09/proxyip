@@ -5,9 +5,8 @@
 
 目录浏览入口（层级视图与工件索引）见 [`../data/README.md`](../data/README.md)。
 
-> 本文的 `data/raw/`、`data/download/`、`data/quality/`、`data/diff/` 路径在 CI
-> 工作树中有效，但只在 CI 工作区中挂载，不随公开仓发布。
-> 公开可消费的稳定工件只有 `data/valid/` 与 `data/output/`。
+> 本文提到的 `data/raw/`、`data/download/`、`data/quality/`、`data/diff/` 路径
+> 不随公开仓发布；公开可消费的稳定工件只有 `data/valid/` 与 `data/output/`。
 
 ## 行格式
 
@@ -326,7 +325,7 @@ CN 分运营商趋势，每行一快照 `{ts, cn_reachable, cn_by_isp}`（R441 �
 `country_match`（是否错区）、`geo_checked`（是否查到出口地理）、
 `reputation`（0-100 运行维度分，口径见上）、`rep_flags`（共识确定的语义维度：
 proxy/vpn/tor/hosting/mobile/abuse/listed/scraper/crawler/anonymous）、
-`reputation_source`（源归属只在私有数据工作区保留，公开面不提供逐源标识；
+`reputation_source`（公开面不提供逐源标识；
 多源时为 `multi`）、`risk`（由信誉分推导）。
 
 注：地址族（`family`）与双栈（`dual_stack`）信息在 `exit_family.json` 中，不在本文件。
@@ -374,7 +373,7 @@ proxy/vpn/tor/hosting/mobile/abuse/listed/scraper/crawler/anonymous）、
 ### `data/quality/exit_geo_multi.json`
 
 按**实测出口 IP** 逐族查国的多源共识（「出口需要多源对比，不要听信一家之言
-（至少 10 个源）」；口径与源清单见 CI 工具目录内的 `docs/exit_multi_source.md`）。
+（至少 10 个源）」；口径见本规范）。
 顶层 `{ts, ips, summary}`：
 
 - `ips`：`{<出口 IP>: {votes, consensus, top_votes, total_votes, distinct_cc,
@@ -449,8 +448,8 @@ pct 为窗口内存现天数 ÷ **窗口内实际有质量轮的日期数**（�
 
 R1940 起 `export_json.py` 把 `all.json` 的自证元数据（`schema_version` /
 `generated_at` / `source` / `source_sha256` / `source_lines` / `source_keys` /
-`entries`）写到**内部工作区** `data/quality/all_export_meta.json`，不随公开仓
-发布（用户 2026-11-17：「不要发布中间数据，也就是只发布 ip」）。
+`entries`）写到不随公开仓发布的侧车文件（用户 2026-11-17：「不要发布中间数据，
+也就是只发布 ip」）。
 
 ⚠ **跨工作流滞后是设计内的**：`all.txt` 由 update / quality / china / exit 各链写，
 `all.json` 只由 stats 写（单一写入者，R456 基线实测 505/315 键双向不对称）。
@@ -524,8 +523,8 @@ R1940 起 `export_json.py` 把 `all.json` 的自证元数据（`schema_version` 
 单行 JSON，顶层 `proxies` 键为 `ip:port#国家`，值为
 `{score, risk, source, sources, flags, numeric[, deep_bonus]}`：`score` 为 0-100 信誉分
 （越大越干净），`risk` 为 `high`（<30）/`medium`（<75）/`low`（≥75），
-`source` 为源归属（只在私有数据工作区保留，公开面不提供逐源标识；多源时为 `multi`）、
-`sources` 为实际参与合分的源列表（私有工作区），`flags` 为共识确定的语义维度列表，
+`source` 为源归属（公开面不提供逐源标识；多源时为 `multi`）、
+`sources` 为实际参与合分的源列表，`flags` 为共识确定的语义维度列表，
 `numeric` 为参与连续型罚分的源列表，`deep_bonus` 为有深测带宽加成时的 +0~10 值（无则缺省）。
 按分数降序、同分按键序排列。
 
@@ -680,7 +679,7 @@ good 门与供给而非配额逻辑。缺 `pool_lines` 的调用或旧产物下�
 
 顶层另含两个 **additive** 键（读侧对未知键自动降级，不参与判据）：
 
-- `isp_ms_sources` — 逐源 per-ISP 归属记账（键为注册表源名；R1973 起源 id 层已删除，且该文件只在私有 `quality/` 数据分支可见，公开产物不含源标识）：`ran`＝该源出现过的键数（**下界**，含跨轮携带，只用于阈值/排序），`made`＝其中产出**可信带内** `isp_ms`（R699：非 bool、有限、>2.0ms 噪声带且 ≤1000ms；此前为宽松的 `v > 0`）的键数。R701 起，CN 链 stderr 的「G01 批量产出自证」核算与「`isp_ms` 零产出源」告警（`isp_ms_zero_yield_sources`）**共用同一谓词**——此前两者仍留宽松 `v > 0`，会把 >1000ms（实测最长 6477ms 的 SYN 重传）/≤噪声带的伪读数记成「有产出」，使零产出告警**漏报**真零产出源。R701 起每条另带 `capable` 能力位（通道 ∈ {tcping,http} 且未被注册表标为结构性不产）：把「结构上不产 `isp_ms`」（ping/trace/ssl/scan/status/dns，单源实测 `ran` 达 4788）与「该产却全灭」在**产物内**分开，看门狗据此另算**能力源子集**的真浪费（实测基线 capable `ran` 13014 / `made` 6216＝47.8% 产出率、零产出派工 52.2%，远低于全源视角），只在能力源几乎全灭（≥80%）时告警；能力位**缺席**的旧产物自动跳过（fail-open）。看门狗据此监控 per-ISP 读数**供给**：实测基线 ran 15918 / made 4080（25.6%），38 个 `ran>0` 却零产出的源吃掉 68.6% 派工——产出率 <10% 或零产出派工占比 ≥90% 时告警。R703 起该证据**回流到下发侧**：CN 链下一轮把「capable 且上一轮 `ran ≥ 200` 却零读数」的源配额钳到哨兵 60（不归零，恢复可自证），在 stderr 印 `dispatch capped to 60 (R703: …)`；语义不变、纯省时——单轮墙钟缩短即每日轮次增加（CN 链一轮跑完自派发下一轮）。
+- `isp_ms_sources` — 逐源 per-ISP 归属记账（键为注册表源名；R1973 起源 id 层已删除，该文件不随公开仓发布，公开产物不含源标识）：`ran`＝该源出现过的键数（**下界**，含跨轮携带，只用于阈值/排序），`made`＝其中产出**可信带内** `isp_ms`（R699：非 bool、有限、>2.0ms 噪声带且 ≤1000ms；此前为宽松的 `v > 0`）的键数。R701 起，CN 链 stderr 的「G01 批量产出自证」核算与「`isp_ms` 零产出源」告警（`isp_ms_zero_yield_sources`）**共用同一谓词**——此前两者仍留宽松 `v > 0`，会把 >1000ms（实测最长 6477ms 的 SYN 重传）/≤噪声带的伪读数记成「有产出」，使零产出告警**漏报**真零产出源。R701 起每条另带 `capable` 能力位（通道 ∈ {tcping,http} 且未被注册表标为结构性不产）：把「结构上不产 `isp_ms`」（ping/trace/ssl/scan/status/dns，单源实测 `ran` 达 4788）与「该产却全灭」在**产物内**分开，看门狗据此另算**能力源子集**的真浪费（实测基线 capable `ran` 13014 / `made` 6216＝47.8% 产出率、零产出派工 52.2%，远低于全源视角），只在能力源几乎全灭（≥80%）时告警；能力位**缺席**的旧产物自动跳过（fail-open）。看门狗据此监控 per-ISP 读数**供给**：实测基线 ran 15918 / made 4080（25.6%），38 个 `ran>0` 却零产出的源吃掉 68.6% 派工——产出率 <10% 或零产出派工占比 ≥90% 时告警。R703 起该证据**回流到下发侧**：CN 链下一轮把「capable 且上一轮 `ran ≥ 200` 却零读数」的源配额钳到哨兵 60（不归零，恢复可自证），在 stderr 印 `dispatch capped to 60 (R703: …)`；语义不变、纯省时——单轮墙钟缩短即每日轮次增加（CN 链一轮跑完自派发下一轮）。
 - `meta` — **数据新鲜度/覆盖可见性**快照（`schema: "freshness-coverage/v1"`）：
 
   | 子键 | 含义 |
@@ -720,7 +719,7 @@ good 门与供给而非配额逻辑。缺 `pool_lines` 的调用或旧产物下�
 > 取消/中断轮可能经 `commit_data.sh` 强制提交以支持跨轮恢复。其条目必须已
 > 归一化、带 `checked_at`，且 `sources`/`basis` 的键直接使用注册表源名。
 > CN 源标识层已整层删除——调查确认公开数据从未包含该族标识；sidecar
-> 与 `china.json` 一样只落私有工作区 `data` 分支，公开仓
+> 与 `china.json` 一样不随公开仓发布，公开仓
 > 不提交 `quality/`。写入侧只保留带 `sources` 的完整记录，缺
 > `sources` 的半记录/旧最终记录不会进入 sidecar，只有全 dict 的裸源表
 > 才归一（R771）；从 `prev` 合并的条目还必须有 `checked_at`，只有
@@ -767,8 +766,7 @@ good 门与供给而非配额逻辑。缺 `pool_lines` 的调用或旧产物下�
 不给下游落一堆 `null`。
 
 `nodes` 的键直接使用注册表源名（源标识层已删除，不再有公开别名封存
-或占位）。本 sidecar 只落 PCB 私有
-`data` 分支，公开仓/公开产物不发布 CN 源标识；固定点目录
+或占位）。本 sidecar 不随公开仓发布，公开产物不发布 CN 源标识；固定点目录
 （`china_check.CN_PROBE_CATALOG`）只登记代码/文档已实证的地点，不猜测回包
 未暴露的位置；运行时源若回逐节点明细，其字段优先于目录。
 
@@ -931,8 +929,8 @@ CF 边缘端口剩多少」。单行 JSON，只含计数，**不含上游原文*
 - `"pool_cache"`：本轮由**仓库内 ip 池缓存**补回的键（不是本轮任何来源抓到的）。
   自 R684 起该缓存同时作为**一等来源**登记进 `source_stats.json`/
   `source_history.json`（`{total,unique,overlap}`，按裸 IP 去重；阀值常态为 0 ⇒ `total=0`）
-- 内置补充来源的逐源归属**只存在于私有数据工作区**；公开面不发布源标识，
-  只保留 `main`/`multi`/`unknown`/`mirror-*` 等语义哨兵。同站多文件在私有侧合并
+- 内置补充来源的逐源归属**不随公开仓发布**；公开面不发布源标识，
+  只保留 `main`/`multi`/`unknown`/`mirror-*` 等语义哨兵。同站多文件合并
   为一条归属，故一条归属可对应多个抓取地址。
 
 公开仓、公开数据产物与公开 Actions 日志均不出现来源真名或任何派生 id；

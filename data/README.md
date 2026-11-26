@@ -1,144 +1,106 @@
 # data/ 数据目录索引
 
-本目录**全部文件由 CI 脚本自动生成**（`.github/workflows/*.yml`），人工不要直接改
-数据文件，需要重生成请运行对应脚本。`data/` 被 `.gitignore` 忽略，只有脚本产出的
-差异会被 `commit_data.sh` 增量提交（基于 `.jobstart` 时间戳的 `find -newer`）。
+本目录是公开数据集的浏览入口，只包含可直接消费的 `valid/` 与 `output/`：
 
-> **产物边界**：`valid/` 与 `output/` 随公开仓发布；`raw/`、`download/`、
-> `quality/`、`diff/` 是中间产物。CI 由 `.github/scripts/workspace_data.sh checkout`
-> 把它们软链到 `data/` 下，因此脚本里的路径写法不变；公开 checkout 里看不到
-> 这四个目录是预期行为。
->
-> **历史归档**：中间产物在私有工具仓的 `data` 分支只保留最新快照（便于快速
-> checkout）；每次提交还会把快照 tree **去掉缓存、滚动状态与派生件**后以普通
-> 提交追加到 `data-archive` 分支，全部保留、无期限、不 force-push。归档只收
-> 原始证据（`china.json`/`china.nodes.json`/`china.evidence.json`、
-> `exit_family.json`、`external_check.json`、`raw/` 等），保留文件的 blob/子树
-> 与 live 快照共享，不产生重复存储；`git log data-archive` 可回看每一轮证据。
-> `valid/`、`output/` 是最终消费数据，公开仓普通历史已完整保留，私有归档不
-> 重复保存；外部查询缓存（`reputation_cache`/`exit_geo_cache`/`exit_geo_multi`/
-> `ipinfo`/`entry_geo`/`cmli`）、滚动状态（`node_seen`/`uptime`/
-> `china.partial`/`cmno_candidates`）、派生判定与侧车（`reputation`/
-> `entry_audit`/`*_meta` 等），以及可由 `raw/` 快照重建的 `download/`、
-> `diff/` 只在 `data` 快照保留，不进入永久归档。
-
-契约与格式的权威定义见 [`../docs/data-spec.md`](../docs/data-spec.md)。本文档是
-浏览入口（“立体化”导航），只做索引与层级说明，不重复契约细节。
-
----
-
-## 1. 目录总览（tree）
-
-```
+```text
 data/
-├── README.md            ← 本索引（人类导航，公开）
-├── raw/                 按端口/国家重写的中游镜像（每轮由合并池重建）——工作区
-├── download/            下载/切片产物（all.txt、countries/、ports/、sets/）——工作区
-├── quality/             质量链路工件（探测、信誉、清单中间态）——工作区
-├── diff/                每轮变更归档（latest.json + 时间戳快照）——工作区
-├── valid/               全量/限量清单分层（all/rep/good/premium/cn + 变体）——公开
-└── output/              对外发布件（stats.json、badge.json、16+ 张图表 SVG）——公开
+├── valid/    清单与结构化 JSON 导出
+└── output/   统计快照、徽章与图表
 ```
 
-## 2. 层级说明（四层“立体”视图）
+行格式、字段语义与变体规则的权威定义见 [`../docs/data-spec.md`](../docs/data-spec.md)。
 
-数据可以按四个逻辑层阅读，与物理子目录一一对应：
+## data/valid/
 
-| 层 | 物理目录 | 语义 | 典型消费者 |
-|----|----------|------|-----------|
-| 采集层（Ingest） | `raw/`, `download/` | 合并池的端口/国家切片 | 验证脚本、deep-speed |
-| 判定层（Probe） | `quality/` | 可达性/延迟/信誉/大陆判定等探测明细 | china-check、build_good、health |
-| 发布层（Release） | `valid/` | 整理后可直接使用的清单变体 | 各 `*.yml` 下游、仓库用户 |
-| 观测层（Observe） | `output/` | 统计/图表/徽章，README 直接引用 | README、外部报表 |
+### 根级清单
 
-> 三层以上的命名规范：`valid/` 下的文件按 `all_<组>[_<变体>].txt` 组合，变体后缀
-> `_ltd/_verified/_stable/_rep` 表示限量/已链验证/连两轮存活/高信誉，可在括号内
-> 组合（见 `docs/data-spec.md §限量版`）。
+| 文件 | 内容 |
+|---|---|
+| `all.txt` | 全部存活代理，按延迟升序 |
+| `all_ltd.txt` | 每国速度最快的 10 条，按速度降序 |
+| `all_cn.txt` | 中国大陆可达，按大陆实测延迟升序 |
+| `all_cn_http.txt` | 大陆可达且应用层 HTTP 确认（条件产物） |
+| `all_cn_stable.txt` | 连续 ≥2 轮大陆可达（条件产物） |
+| `all_good.txt` / `all_premium.txt` | 综合最优 / 高端优质 |
+| `all_balanced.txt` | 入口 /24 与 ASN 限额的均衡视图 |
+| `all_diverse.txt` | 出口去重视图（每出口一条） |
+| `all_46.txt` | 双栈出口（v4+v6） |
+| `all_cn4.txt` / `all_cn6.txt` / `all_cn46.txt` | 大陆可达的 IPv4 / IPv6 / 双栈出口 |
+| `all_rep.txt` | 按信誉分降序 |
 
-## 3. 工件索引
+根级还提供 `_ltd`、`_verified`、`_stable`、`_rep` 等变体及其组合，例如
+`all_cn46_rep_ltd_verified.txt`。
 
-### 3.1 `data/output/`（观测层）
+### 按国家 / 集合 / 端口
 
-| 工件 | 生产者 | 说明 | 契约 |
-|------|--------|------|------|
-| `stats.json` | `generate_stats.py` | 全量统计快照（徽章 JSON 源） | data-spec.md §`output/stats.json` |
-| `badge.json` | `generate_stats.py` | 徽章数值 | data-spec.md §`badge.json` |
-| `country_speed.json` | `generate_stats.py` | 国别速度分布 | data-spec.md §`country_speed.json` |
-| `chart_*.svg`（16+） | `generate_stats.py` | 图表：combo/country/port/churn/latency_speed/sets/cn/cn_7d/family/exit/entry_audit/ip_type/country_speed/speed_spread/source_avail/source_stats/rep | 图表列见 README 顶栏 |
-| （无） | `analyze_sources.py` | 人类可读排版表**不发布**，写 `.cache/` | 见 `../quality/source_quality.json` |
+```bash
+data/valid/countries/<CC>/all.txt      # 该国全部存活
+data/valid/countries/<CC>/ltd.txt      # 该国限量（默认 10 条）
+data/valid/countries/<CC>/v4.txt       # 该国 IPv4 出口
+data/valid/countries/<CC>/46.txt       # 该国双栈出口
+data/valid/countries/<CC>/cn.txt       # 该国大陆可达
+data/valid/countries/<CC>/cn4.txt      # 该国大陆可达且 IPv4 出口
+data/valid/countries/<CC>/rep.txt      # 该国按信誉分降序
+data/valid/countries/<CC>/good.txt     # 该国综合最优
+data/valid/countries/<CC>/premium.txt  # 该国高端优质
 
-### 3.2 `data/valid/`（发布层）
+data/valid/sets/<name>/all.txt         # 命名集合（如 europe、asia、hot）
+data/valid/ports/<port>.txt            # 按监听端口分组（如 443.txt）
+```
 
-| 工件 | 生产者 | 说明 |
-|------|--------|------|
-| `all.txt` | `validate_proxies.py` | 全量可达清单（本次判定；行数随池波动，权威值见 `output/stats.json` 的 `alive`） |
-| `all_<组>.txt` 系列 | `validate_proxies.py` | `_ltd/_verified/_stable/_rep` 变体 |
-| `all_cn*.txt` | `china_check.py` | 大陆可达清单（含 best-ISP 后缀） |
-| `all_diverse.txt` | `build_good.py` | 出口去重视图（每出口一条） |
-| `all_balanced.txt` | `build_good.py` | 入口 ASN≤20、/24≤8 的均衡视图（edgetunnel proxyIP 视角；仍是 `all.txt` 子集） |
-| `all.json` | `export_json.py` | 结构化导出（IP + 行级字段） |
-| `meta.json` | `validate_proxies.py` | 行键元数据（国家/端口/延迟/速度） |
-| `ext_check.json` | `validate_proxies.py` | TLS 复核结果 |
-| `speed.json` | `deep_speed.py` | 大窗口真实测速 |
-| `countries/<CC>/` | `validate_proxies.py` + `reorg_country.py` | 按出口国分目录（目录数随池波动，无单一权威键；`all.txt` 1:1 切分） |
-| `sets/<name>/` | `validate_proxies.py` | 常用集合目录（集合数随池增减，见目录实际条目） |
-| `ports/*.txt` | `validate_proxies.py` | 按端口分组（端口数见 `output/stats.json` 的 `ports`） |
-| `tiers/`、`good*`、`premium*` | `build_good.py` / `build_premium.py` | 档位/优质清单 |
+`countries/` 按**实测出口国**分组；`sets/` 是常用的地理/主题集合；`ports/` 按
+入口监听端口分组。各目录同样提供 `ltd`/`v4`/`46`/`cn`/`cn4`/`rep`/`good`/
+`premium` 等变体。
 
-### 3.3 `data/quality/`（判定层）
+### JSON 导出
 
-| 工件 | 生产者 | 说明 |
-|------|--------|------|
-| `exit_family.json` | `exit_family.py` | 出口 IP 族（V4/V6/DS）划分 |
-| `china.json` | `china_check.py` | 大陆探测明细（含 per-ISP `isp_ms`） |
-| `cn_history.jsonl` | `health_alert.py` | 近 8 天分运营商可达历史（chart_cn_7d 数据源） |
-| `quality_meta.json` | `quality_check.py` | 质量轮元信息（skipped 相位列表） |
-| `alert_state.json` | `health_alert.py` | 健康告警状态机（含 `cn_carrier_sources`：分运营商读数的来源集中度 `readings/sources/zero/top_source/top_share_pct`） |
-| `entry_audit.json` / `entry_geo.json` | `audit_entry_cc.py` | 入口国家标签审计与地理缓存 |
-| `external_check.json` | `validate_proxies.py` | 出口国复核 |
-| `ipinfo.json` | 质量 CI | 入口 IP 地理 |
-| `upstream_meta.json` | 下载链 | 上游出口元数据 |
-| `upstream_parse.json` | 下载链 | 上游 `all.json` 解析漏斗（payload 条目 → 入池键的逐项丢弃计数；R1879） |
-| `dead_reasons.json` | `validate_proxies.py` | 逐键死因账（`ip:port#CC` → 固定原因代码，含预筛/证书/超时/外检；R1880） |
-| `cmno_candidates.json` | `validate_proxies.py` | 本轮 CM 判否但自身探测存活的候选（条件池输入；不发布） |
-| `china.nodes.json` | `china_check.py` | 逐键探测点账本（跨源点多数输入 + 逐节点读数/固定点目录，含私有侧地点/提供商/运营商；R1880/R1910） |
-| `deep_speed.json` | `deep_speed.py` | 真实吞吐 |
-| `reputation.json` / `reputation_cache.json` | `quality_check.py` | 信誉打分与缓存 |
-| `good_meta.json` / `premium_meta.json` | `build_good.py` / `build_premium.py` | 清单元数据 |
-| `source_stats.json` / `source_history.json` / `source_quality.json` | 源健康追踪 | 源质量统计 |
-| `uptime.json` / `node_seen.json` | `uptime.py` / quality CI | 存活率追踪 |
-| `history.jsonl` | CI 历史 | 全量规模/存活历史（图表 combo 数据源） |
+| 文件 | 内容 |
+|---|---|
+| `all.json` | 结构化数组，每条含 `ip`/`port`/`exit`/`latency_ms`/`speed_mbps`/`family`/`cn`/`type`/`tier`/`rep`/`uptime7`/`line`，以及 `cn_isp_ms`、`cn_isp_speed`、`cn_level`、`cn_streak`、`cn_flip`、`real_exit` 等字段 |
+| `meta.json` | 本轮清单的元信息（`ts`、总数、检查数、存活数等） |
+| `speed.json` | 每个存活代理的实测速度（MB/s） |
+| `index.json` | `ip:port#CC` → 延迟 / 探测方式的轻量索引 |
+| `history.jsonl` | 每轮规模与存活历史（每行一条 JSON） |
 
-### 3.4 `data/raw/` 与 `data/download/`（采集层）
+### 行格式
 
-| 工件 | 生产者 | 说明 |
-|------|--------|------|
-| `raw/` | `download_proxies.py` | 合并池的 port/country 切片镜像（每轮重写，**不是**上游快照）；审计上游丢失请看 `quality/upstream_parse.json` |
-| `download/` | `download_proxies.py` | 下载切片（all.txt、countries/…），供验证链消费；文件数随国家/端口/集合拆分变化 |
+```text
+ip:port#🇺🇸US←HK-电信-120ms-0.44MB/s-DC-fast-V4-CN-63-U100
+```
 
----
+- `#` 后是出口国（emoji 国旗 + 两位国家代号）。
+- `←` 后是入口标签、运营商短名、延迟、速度；测速失败时省略速度段。
+- 根级清单按延迟升序，`_ltd` 按速度降序。
 
-## 4. 立体化（重构）评估结论
+常用 token：
 
-采用“**导航先行、物理格局不动**”的两步走：
+| token | 含义 |
+|---|---|
+| `-CN` | 大陆可达 |
+| `-CNH` | 大陆可达且应用层 HTTP 确认 |
+| `-V4` / `-V6` / `-DS` | 实际出口家族 |
+| `←CC` | 实测出口地区 |
+| `-<N>` | 信誉分 0–100（越大越干净） |
+| `-U<NN>` | 7 天滚动存活率 |
+| `-RES` / `-DC` / `-MOB` / `-PROXY` | IP 类型：住宅/机房/移动/匿名 |
+| `-fast` / `-mid` / `-slow` | 速度档（≥5 / 1–5 / <1 MB/s） |
 
-1. **本步（已完成）**：新增本索引 `data/README.md`，把 `data/` 由“黑盒目录”变为
-   “四层可导航视图 + 工件表 + 生产者/消费者对照”，任何层级可直接跳读。
-2. **分层（已完成）**：采集层与判定层（`raw/`、`download/`、`quality/`、`diff/`）
-   只在 CI 工作区中挂载，公开仓只保留发布/观测层。物理路径保持
-   `data/<层>/` 不变：CI 用软链挂载工作区，脚本无需改路径常量；
-   `commit_data.sh` 按「是否有工作区」切换排除规则，公开提交只含 `valid/`、`output/`。
-   四层逻辑视图与物理目录仍一一对应，本索引的层级表即长期契约。
+完整字段与排序规则见 [`../docs/data-spec.md`](../docs/data-spec.md)。
 
-## 5. 新鲜度
+## data/output/
 
-- 每份工件都有生产时间：`output/stats.json` 的 `ts`、`quality/quality_meta.json` 的 `ts`。
-- **本索引不写死易变计数**（清单行数、国家目录数、集合数、归档文件数）：它们
-  每轮都可能变化，写进文档必然过期（本表曾把国家目录数写成 77、清单行数写成
-  18411）。可对照的权威键仅两个，且与落盘严格相等（实测）：行数 →
-  `output/stats.json` 的 `alive`、端口数 → 其 `ports`。`countries`/`sets` 在
-  stats.json 是 download 层全池口径，与 `valid/` 子集目录数不等（77≠73、
-  22≠10），**不得**引作目录数。新增描述性数字前先问「它会变吗」。
-- 图表/徽章由 `stats.yml` 与 `quality-check.yml` 定时重建；README 引用的图表直链
-  `raw.githubusercontent.com` 即时反映最新提交（2026-09-16 起已替换 jsDelivr 缓存源）。
-- `countries/` 与根 `all.txt` 强制 1:1（回归测试 `test_sum_equals_all_txt`）。
+| 文件 | 内容 |
+|---|---|
+| `stats.json` | 全量统计快照：`ts`、`unique`、`alive`、`alive_rate`、`cn_reachable`、`updated_ago`，以及国家/端口/延迟/速度/出口分布等 |
+| `badge.json` | README 徽章数值 |
+| `country_speed.json` | 国别速度分布 |
+| `chart_*.svg` | 统计图表（趋势、国家/端口、延迟/速度、大陆连通、出口家族/形态/类型、信誉等） |
+
+图表说明见仓库根目录 [`README.md`](../README.md#读图说明)。
+
+## 新鲜度
+
+- 权威时间看 `output/stats.json` 的 `ts` 与 `updated_ago`。
+- 清单反映最近一轮检测结果；代理可能在检测后失效。需要更高稳定性时优先
+  `_stable`（连续两轮存活）与 `_verified`（全链路测速通过）变体。
+- 清单行数、国家目录数、集合数会随池波动，统计数字以 `stats.json` 为准。
