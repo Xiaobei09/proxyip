@@ -137,7 +137,7 @@ jobs:
           SHARDS: ${{ inputs.shards }}
         run: |
           python - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, os
+          import json, os, sys
           from pathlib import Path
           # R2122：作业源来自私有队列首条；这里只输出分片数，不输出源身份。
           # 队列缺失/为空 ⇒ 0 个分片（正常空转，不报假红）。
@@ -156,9 +156,11 @@ jobs:
           n = max(1, min(12, int(raw)))
           if not jobs:
               # 定时轮询空队列是常态，不应每小时产生一条 annotation；
-              # 手动派工空转才需要显式提醒。
+              # 手动派工空转才需要显式提醒。整段 stdout 已重定向到
+              # $GITHUB_OUTPUT，警告必须走 stderr，否则会被当成非法 output
+              # 行令整个 plan job 判红（R2158b）。
               if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
-                  print("::warning::backfill queue is empty; no shards")
+                  print("::warning::backfill queue is empty; no shards", file=sys.stderr)
               print("shards=[]")
               print("count=0")
           else:
