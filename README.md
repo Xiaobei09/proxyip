@@ -120,12 +120,12 @@ data/valid/speed.json                      # 实测速度（MB/s，按速度降�
 `data/valid/` 内每行一条：
 
 ```text
-ip:port#🇺🇸US←HK-电信-120ms-0.44MB/s-DC-fast-V4-CN-63-U100
+ip:port#🇺🇸US←HK-电信-120ms-0.44MB/s-DC-fast-V4-CNT-63-U100
 ```
 
 - `#` 后是 **出口国**（emoji 国旗 + 两位国家代号，如 `🇺🇸US`）。
 - `←` 后是入口标签、运营商短名、延迟（毫秒）、速度（MB/s）；测速失败时省略速度段。
-- 后续可选 token 依次表示出口类型、速度档、地址族、大陆标记、信誉分、7 天存活率。
+- 后续可选 token 依次表示出口类型、速度档、地址族、大陆协议标记（`CNT`/`CNI`/`CND`/`CNH`/`CNS` 之一）、信誉分、7 天存活率。
 - 根级清单按延迟升序；`_ltd` 按速度降序。
 
 ### 变体后缀
@@ -144,8 +144,11 @@ ip:port#🇺🇸US←HK-电信-120ms-0.44MB/s-DC-fast-V4-CN-63-U100
 
 | token | 含义 |
 |---|---|
-| `-CN` | 大陆可达 |
-| `-CNH` | 大陆可达且应用层（HTTP）确认（蕴含 `-CN`） |
+| `-CNT` | 大陆可达（TCP 传输层确认） |
+| `-CNI` | 大陆可达（ICMP 主机存活确认） |
+| `-CND` | 大陆可达（DNS/DoH/PTR 确认） |
+| `-CNH` | 大陆可达且普通应用层 HTTP 确认 |
+| `-CNS` | 大陆可达且 HTTPS 严格应用层确认（强制解析 + 强制 HTTP/2） |
 | `-V4` / `-V6` / `-DS` | 实际出口家族（入口是 v4，实际出口常为 v6） |
 | `←CC` | 实测出口地区（如 `←US`） |
 | `-<N>` | 信誉分 0–100（越大越干净，如 `-29`；纯数字段，勿与前面的延迟毫秒段混淆） |
@@ -153,16 +156,19 @@ ip:port#🇺🇸US←HK-电信-120ms-0.44MB/s-DC-fast-V4-CN-63-U100
 | `-RES` / `-DC` / `-MOB` / `-PROXY` | IP 类型：住宅/机房/移动/匿名 |
 | `-fast` / `-mid` / `-slow` | 速度档（≥5 / 1–5 / <1 MB/s） |
 
+每行只发布**一个**大陆协议 token（取最强证据）；旧 `-CN`/`-CNH` 为迁移期兼容，
+`-CNH` 不再蕴含 `-CN`。`all_cn_http.txt` 只认当期 `level=http2`（写 `-CNS`）。
+
 ## 中国大陆使用建议
 
 - **优先消费**：`all_cn_stable.txt`（连续 ≥2 轮大陆可达，抗误判/churn）、
-  `all_cn_http.txt`（应用层 HTTP 确认，过滤“TCP 通但被干扰”；条件产物）、
+  `all_cn_http.txt`（HTTPS 严格应用层确认，过滤“TCP 通但被干扰”；条件产物）、
   `all_cn.txt`（全量大陆可达，按大陆实测延迟升序）、
   `all_good.txt`（综合最优）、`countries/<CC>/cn4.txt`（该国大陆可达且 IPv4 出口）。
 - **可靠性叠加**：代理池 churn 快，检测时活着不代表使用时仍可用；需要更高稳定性时
   使用 `_stable`（连续两轮存活）与 `_verified`（全链路测速通过）变体。
 - **分运营商延迟**：`all.json` 的 `cn_isp_ms` / `cn_isp_speed` 给出电信/联通/移动的
-  实测延迟与速度；`cn_level` 表示大陆判定层级（如 `http`），`cn_streak` / `cn_flip`
+  实测延迟与速度；`cn_level` 表示大陆判定层级（`http2`/`http`/`dns`/`tcp`/`icmp`），`cn_streak` / `cn_flip`
   记录连续可达轮数与判定翻转次数。
 
 ## 数据更新与新鲜度

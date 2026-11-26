@@ -27,7 +27,7 @@
   可达则省略。旧式末尾 `-<运营商>=<ms>ms` 复合 token 已废弃并删除。海外实测速度保持裸值，`≈XMB/s`
   仅表示大陆视角估算。
 - **质量检测备注**：被检测的行在既有后缀后追加若干 `-` 分隔的 token。完整示例：
-  `1.2.3.4:443#🇺🇸US←HK-电信-120ms-0.44MB/s-RES-fast-V4-CN-29-U35`
+  `1.2.3.4:443#🇺🇸US←HK-电信-120ms-0.44MB/s-RES-fast-V4-CNT-29-U35`
 - **去重**：同一 `ip:port` 组合在**同一国家标签内**唯一；同一入口可能被不同订阅标为多国
   出口（此时保留多国条目，池中存在少量跨标签重复属设计内）
 - **排序**：
@@ -42,11 +42,11 @@
 
 `ip:port#<出口><←入口标签><note>` 中 `key = ip:port#<入口标签>`（有箭头时取箭头后的国家码，无箭头时取首个国家码）；
 `note` 为**标签国家码之后**直至行尾的剩余部分（含运营商段与延迟/速度 token，如
-`1.2.3.4:443#🇺🇸US←HK-电信-120ms-RES-fast-V4-CN-29-U35` 的 note 为 `-电信-120ms-RES-fast-V4-CN-29-U35`）。
+`1.2.3.4:443#🇺🇸US←HK-电信-120ms-RES-fast-V4-CNT-29-U35` 的 note 为 `-电信-120ms-RES-fast-V4-CNT-29-U35`）。
 首个国家码（出口）不进入 key，故出口漂移不重键质量 JSON。
 
 token 是 note 中以**段首或 `-` 为界**的独立子串，即 `(?:^|-)TOKEN(?:$|-)`。因此
-`-RES-fast-V4-CN-29-U35` 含 token `RES`、`fast`、`V4`、`CN`、`29`、`U35`。
+`-RES-fast-V4-CNT-29-U35` 含 token `RES`、`fast`、`V4`、`CNT`、`29`、`U35`。
 token 分隔符统一为 `-`（空格不是维护态分隔符）。
 
 | token | 含义 |
@@ -58,25 +58,30 @@ token 分隔符统一为 `-`（空格不是维护态分隔符）。
 | `DS` / `V6` | 双栈 / 纯 IPv6 |
 | `V4` | 出口为 IPv4-only |
 | `fast` / `mid` / `slow` | 速度档 |
-| `CN` | 大陆可达 |
-| `CNH` | 大陆**应用层**确认（粘性标：反映最近一次应用层确认，非逐轮新鲜） |
+| `CNT` | 大陆可达（TCP 传输层确认） |
+| `CNI` | 大陆可达（ICMP 主机存活确认） |
+| `CND` | 大陆可达（DNS/DoH/PTR 确认） |
+| `CNH` | 大陆可达且普通应用层 HTTP 确认 |
+| `CNS` | 大陆可达且 HTTPS 严格应用层确认（强制解析 + 强制 HTTP/2） |
 | `<score>` | 信誉分 0-100（越大越干净），如 `-29` |
 | `U<NN>` | 7 天滚动存活率百分比，如 `-U35` |
 
 token 顺序：`<出口类型>` 后依次为速度档、家族、大陆标记、信誉分、`U<NN>`。
 无结果的行保持原样。
 
-`CN`/`CNH` 是**键级（`ip:port#入口`）全局可达标记**，同一键在任意清单里
-取值一致：可达即带 `CN`，应用层确认即再带 `CNH`（`CNH` 恒蕴含 `CN`）。该标记
-由每轮可达检测刷新，并强制同步到全部视图（`all*`、`countries/*`、`sets/*` 及其
+大陆协议 token 是**键级（`ip:port#入口`）全局可达标记**，同一键在任意清单里
+取值一致：每行只带**一个** token，取当期最强证据级别（`CNT`<`CNI`<`CND`<`CNH`<`CNS`）。
+该标记由每轮可达检测刷新，并强制同步到全部视图（`all*`、`countries/*`、`sets/*` 及其
 家族/good 变体），故消费方无需担心某清单落后一轮而出现「CN 视图速度 `≈` 却无
-`CN`」的矛盾。
+协议 token」的矛盾。不可达/非新鲜键清空整个大陆桶，不保留历史 token。
 
 **历史 token**：流媒体标记 `NF(区域)` / `D+` / `YT` / `MX` / `PV` / `GPT` 仍被解析器容忍，
 但**已停止生成**；`CF` 曾作为死标记生成，现已归一化丢弃，新行不含该 token。
 消费时建议忽略这些 token。
 
-`CNH` 恒蕴含 `CN`：弱确认键的池行可能显示为 `-CN-CNH`，但不会进入仅含本轮确认行的清单。
+**迁移期兼容**：旧 `CN`（通用可达）与旧语义 `CNH`（曾表示 http2）仍可被解析；
+重注解时按当期 `level` 改写为 `CNT/CNI/CND/CNH/CNS` 之一。新写入路径先清旧桶再写
+唯一 token，故生产行不会出现 `-CN-CNH` 之类的多 token 组合；`CNH` 不再蕴含 `CN`。
 
 ### 信誉分口径（勿跨文件混用）
 
@@ -436,10 +441,10 @@ pct 为窗口内存现天数 ÷ **窗口内实际有质量轮的日期数**（�
 并按来源**按需**附加可选字段（命中才出现、缺省即整字段省略；只增不改不删）：
 
 - `cn_isp_speed` / `cn_isp_ms` —— 分运营商大陆**速度/延迟**：值形如 `{"中国电信": 1.8}` / `{"中国电信": 202.1}`，运营商键域为三网（`中国电信`/`中国联通`/`中国移动`；R838 起导出侧过滤历史多线），按 `ip:port#EXIT` 精确 join。两者均逐家过**出口地理下限**：低于该出口国物理 RTT 下限的读数（如大陆→US 12ms、→HK 1ms）地理上不可能，不导出；故某家可能只出现在 `cn_isp_ms` 而不在 `cn_isp_speed`，或两家皆无。`china.json` **被认可的汇聚值** `isp_ms` 在**写侧**即套用物理可信带（R699：非 bool、有限、>2.0ms 噪声带且 ≤1000ms）——>1s 的 SYN 重传伪读数不再落盘；逐源**原始**读数仍完整保留在 `proxies[*].sources[*].isp_ms` 作证据，仅导出的 `all.json` 再套用**逐家出口地理下限**。
-- `cn_level` / `cn_streak` / `cn_flip` —— 大陆**证据分级/连续可达轮数/翻转计数**：`cn_level ∈ http|tcp|icmp`，`"http"` 即应用层确认可用（区别于仅能 ping 通）。
+- `cn_level` / `cn_streak` / `cn_flip` —— 大陆**证据分级/连续可达轮数/翻转计数**：`cn_level ∈ http2|http|dns|tcp|icmp`：`http2` 为强制解析 + 强制 HTTP/2(HTTPS) 的严格应用层确认（行内 `CNS`），`http` 为普通 HTTP 确认（`CNH`），`dns` 为 DoH/PTR 确认（`CND`），`tcp` 为仅传输层（`CNT`），`icmp` 为仅主机存活（`CNI`）。
 - `real_exit` —— 实测**真实出口**元数据：`family`（ipv4/ipv6/dual/unknown）、`v4`/`v6`（实测出口 IP）、`shared`、`upstream_match`、`multi`（v4≠v6=多个出口）、`multi_source`（R415：同族多源回显**不一致**=同族多出口）、`upstream_ip_match`（R415：实测出口字面量与上游 `clientIp` 地址等价比较）、`differs`（出口 IP 均 ≠ 入口 IP = 出入 IP 不同）、`geo`（实测出口**地区** `{"country","city","colo"}`，来自 `upstream_meta.json` 按入口 IP join）、`region_differs`（出口地区国 ≠ 入口标签国 = 出入地区不同）、`exit_ccs`（R419：出口地理源观测国**集合**，跨 external_check 实测出口 ∪ upstream CF Worker 观测，排 ipinfo 入口地理）、`multi_region_exit`（R419：`exit_ccs` 含 ≥2 互斥出口国 = **多地区出口**）。**缺 `real_exit` 即省略该字段**：仅剩两类且均为刻意省略——①行内无 `←` 出口观测（`exit` 为 `null`）；②有 `←` 但出口国 == 入口国、且 `exit_family.json`/`external_check.json`/`upstream_meta.json` 均无该键观测（只知国家、不知出口 **IP**）。行内箭头是**国家**级观测，不会提升为 IP 级字段（实测 2026-10-13 快照 20358 键中仅 12 个缺 `real_exit`）。
 
-`cn` 为该行 note 中存在 `CN`/`CN4`/`CN6`/`CN46`/`CNH` 任一 token 即 true；
+`cn` 为该行 note 中存在任一大陆协议 token（`CNT`/`CNI`/`CND`/`CNH`/`CNS`，或迁移期 `CN`/`CNH`）或历史 `CN4`/`CN6`/`CN46` 变体即 true；
 `exit` 为行首**出口**国家码（有出口观测即 `←` 前的首个 CC，无箭头观测时为 `null`）；
 `latency_ms`/`speed_mbps` 只取 note 中首个 `Nms`/`N.MB/s` token——
 `≈XMB/s` 大陆估算 token 因 `≈` 前缀无法经 `float()` 解析，`speed_mbps` 记 `null`。
@@ -575,7 +580,7 @@ R1940 起 `export_json.py` 把 `all.json` 的自证元数据（`schema_version` 
 `_fast`/`_mid`/`_slow`（行备注速度档）——全池与 `_ltd` 限量池一视同仁；
 家族维度另出 `good_{g}` / `good_{g}_ltd`——**仅家族轴 `v4/v6/46`**：每份 good 清单都只含大陆可达行，`cn` 轴（`cn/cn4/cn6/cn46`）与其家族轴孪生完全重叠，故不单独产出（用户 2026-10-10「good 和 goodcn 存在重叠」）。
 
-按**应用层确认优先**（`china.json` 的 `level == "http"`，即 `-CNH`；确认行排在
+按**应用层确认优先**（`china.json` 的 `level == "http2"`，即 `-CNS`；确认行排在
 未确认行前，层内再按综合分降序，用户 2026-10-10「优化 CN 可用」），层内综合分为
 乘积（越大越好）。缺大陆实测 RTT、该出口国无有效基准，
 或缺国内速度读数 ⇒ 整行剔除（good 同时要求有中国延迟和国内速度，不用 0 分
@@ -778,8 +783,8 @@ good 门与供给而非配额逻辑。缺 `pool_lines` 的调用或旧产物下�
 
 ### `data/valid/all_cn.txt`
 
-**全量大陆可达清单**：从全量存活池中筛出本轮判 `reachable` 的行，统一追加 `-CN` 备注
-（应用层确认行再追加 `-CNH`）；按**大陆实测延迟升序**（缺失垫底、同值稳定）。
+**全量大陆可达清单**：从全量存活池中筛出本轮判 `reachable` 的行，按最强证据追加**唯一**
+大陆协议 token（`CNT`/`CNI`/`CND`/`CNH`/`CNS`）；按**大陆实测延迟升序**（缺失垫底、同值稳定）。
 清单保持完整（正常水平 ≥1 万），不按大陆延迟门槛精简。
 
 每行的 ms 为大陆视角读数（最快运营商视角优先，即各运营商最小 RTT 的全局最小），
@@ -804,10 +809,12 @@ good 门与供给而非配额逻辑。缺 `pool_lines` 的调用或旧产物下�
 
 两个可靠性子集（均按大陆实测延迟升序）：
 
-- `all_cn_http.txt` — **应用层确认**子集：本轮任一成功源给出 HTTP 级确认
-  （`level=http`）或历史已带 `-CNH` 的行。TCP 通但应用层被干扰的代理不会进入此清单
+- `all_cn_http.txt` — **HTTPS 严格应用层确认**子集：仅本轮任一成功源给出
+  `level=http2`（强制解析 + 强制 HTTP/2(HTTPS)）且通过可达/点数门的行，行内写 `-CNS`。
+  旧 `-CNH` 不再作为 http2 证据，历史粘性旁路已删除；TCP 通但应用层被干扰、
+  或只有明文 HTTP（`-CNH`）的代理不会进入此清单
 - `all_cn_stable.txt` — **跨轮稳定**子集：连续 ≥2 轮判 `reachable` 的行（strict，
-  不含历史 `-CN` 兜底），对抗单轮误判与快速 churn
+  不含历史大陆协议 token 兜底），对抗单轮误判与快速 churn
 
 **推荐消费顺序**：`all_cn_stable.txt` > `all_cn_http.txt` > `all_cn.txt`。
 
