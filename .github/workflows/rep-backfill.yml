@@ -171,6 +171,9 @@ jobs:
   backfill:
     name: Reputation backfill shard ${{ matrix.shard }}
     needs: plan
+    # 空队列时 plan 输出 count=0 ⇒ matrix 为空；没有这条 guard，GitHub 会
+    # 把「空 matrix 作业」记成失败，让纯空转的手动派工整轮判红（R2158b）。
+    if: needs.plan.outputs.count != '0'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
