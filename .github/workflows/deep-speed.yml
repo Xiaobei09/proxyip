@@ -76,6 +76,12 @@ jobs:
           python-version: "3.11"
 
       - name: Run tests
+        # R2184：本链不是 reorg 所有者（countries/ 视图归 quality-check
+        # 单一收敛），预愈合快照上的已发布状态门禁必然漂移；与 ci-tests
+        # 同口径显式 defer，最终状态仍由 quality-check 的
+        # Published-state gates 把关（R596）。
+        env:
+          PUBLISHED_GATES_DEFERRED: "1"
         run: python -m unittest discover -s tools/tests_pipeline -v
 
       - name: Pick weekly countries
