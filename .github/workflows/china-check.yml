@@ -133,9 +133,12 @@ env:
   CN_PUBLISH_UNCHECKED_MAX: "2000"
 
 jobs:
-  # R1975：3 个 runner 并行探测同一池的互补切片。分片只看不写：
-  # 每片输出一个 sidecar artifact（[runner.temp]/cn-shards/），绝不提交
-  # china.json / all_cn*，也不污染仓库工作树。
+  # R1975：3 个 runner 并行探测同一池的互补切片。分片只看不写公开数据：
+  # 每片把 sidecar 写进**私有工作区** data 分支（quality/cn_shards/<run_id>/），
+  # 绝不提交 china.json / all_cn*。
+  # R2190：改用私有工作区而不是公开仓 artifact 上传。公开仓的 artifact
+  # 对任何读者可见，而 sidecar 带逐键源表（真名）与整段中间读数——这是
+  # 已发生的泄漏面，不是理论风险。
   # 发布（含 CN 清单单一写者身份）仍由下面的 check job 独占。
   probe:
     name: CN shard ${{ matrix.shard }}/3
@@ -195,11 +198,13 @@ jobs:
           CN_CARRIER_REPAIR_ROUNDS: "2"
         run: |
           set +e
+          SHARD_DIR="data/quality/cn_shards/${GITHUB_RUN_ID}"
+          SHARD_OUT="${SHARD_DIR}/china.shard.${{ matrix.shard }}.json"
           timeout --signal=TERM --kill-after=120s "${CN_PRIMARY_TIMEOUT_SECONDS}s" \
             python tools/scripts/china_check.py \
             --source data/valid/all.txt --limit "${CN_PRIMARY_LIMIT}" \
             --cn-shard "${{ matrix.shard }}/3" \
-            --cn-shard-out "${RUNNER_TEMP}/cn-shards/china.shard.${{ matrix.shard }}.json" \
+            --cn-shard-out "$SHARD_OUT" \
             --cn-cache-ttl 64800
           rc=$?
           set -e
@@ -208,27 +213,39 @@ jobs:
           # 「跑了 4h 却一条没上传」——上一轮 R946 的教训在分片上的同型应用。
           if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ] || [ "$rc" -eq 143 ]; then
             echo "::warning::CN shard ${{ matrix.shard }} 撞 ${CN_PRIMARY_TIMEOUT_SECONDS}s 上限；保留已完成的部分"
-            mkdir -p "${RUNNER_TEMP}/cn-shards"
+            mkdir -p "$SHARD_DIR"
             if [ -f data/quality/china.partial.json ]; then
-              cp data/quality/china.partial.json \
-                "${RUNNER_TEMP}/cn-shards/china.shard.${{ matrix.shard }}.json"
+              cp data/quality/china.partial.json "$SHARD_OUT"
             fi
-            if [ -s "${RUNNER_TEMP}/cn-shards/china.shard.${{ matrix.shard }}.json" ]; then
+            if [ -s "$SHARD_OUT" ]; then
               exit 0
             fi
           fi
           exit "$rc"
 
-      - name: Upload CN shard sidecar
-        # 成功/超时/普通失败都尝试上传：check 侧按「有几片用几片」合并，
+      - name: Commit CN shard sidecar
+        # R2190：sidecar 只进私有 data 分支，公开仓不产生 artifact。
+        # 成功/超时/普通失败都尝试提交：check 侧按「有几片用几片」合并，
         # 缺失的分片由发布轮补测或 fallback 兜底。
         if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: cn-shard-${{ matrix.shard }}
-          path: ${{ runner.temp }}/cn-shards/china.shard.${{ matrix.shard }}.json
-          if-no-files-found: warn
-          retention-days: 1
+        env:
+          TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
+          TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          WORKSPACE="${WORKSPACE_DIR:-${RUNNER_TEMP:-/tmp}/data-workspace}"
+          # 周期 checkpoint 是本 runner 的断点，不是跨片证据；恢复到
+          # checkout 基线，避免三片并发提交互相覆盖整轮 checkpoint。
+          if [ -d "$WORKSPACE/.git" ]; then
+            if git -C "$WORKSPACE" cat-file -e \
+                HEAD:quality/china.partial.json 2>/dev/null; then
+              git -C "$WORKSPACE" checkout -- quality/china.partial.json
+            else
+              rm -f "$WORKSPACE/quality/china.partial.json"
+            fi
+          fi
+          bash .github/scripts/workspace_data.sh commit \
+            "chore(data): CN shard $SHARD sidecar ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
 
   check:
     name: Mainland-China reachability
@@ -340,18 +357,6 @@ jobs:
           python tools/scripts/run_tests_parallel.py --graded \
             --discover tools/tests_pipeline --discover tools/tests --top .
 
-      - name: Download CN shard sidecars
-        # R1975：probe matrix job 只上传 artifact，不提交任何文件；本 job 是
-        # 唯一发布者。没有 artifact（首轮/全失败）时本步失败但继续，下面的
-        # shell 会按无 sidecar 回退到全量探测。
-        if: steps.gate.outputs.skip != 'true'
-        continue-on-error: true
-        uses: actions/download-artifact@v8
-        with:
-          pattern: cn-shard-*
-          path: ${{ runner.temp }}/cn-shards
-          merge-multiple: true
-
       - name: China reachability check
         id: china
         if: steps.gate.outputs.skip != 'true'
@@ -432,7 +437,9 @@ jobs:
           # 只测 300 条会让发布视图大面积掉回 fallback。判断放在 shell 里，
           # 让 ``test_ci_timeout_branch_runs_fallback`` 仍能在无 sidecar 的
           # 测试环境看到 ``--limit ${CN_PRIMARY_LIMIT}``。
-          SHARD_DIR="${RUNNER_TEMP}/cn-shards"
+          # R2190：分片 sidecar 由 probe job 提交到私有 data 分支，不再走
+          # 公开 artifact（那会把真名源表与逐键中间读数发布给所有读者）。
+          SHARD_DIR="data/quality/cn_shards/${GITHUB_RUN_ID}"
           LIMIT="${CN_PUBLISH_LIMIT:-${CN_PRIMARY_LIMIT}}"
           UNCHECKED_MAX="${CN_PUBLISH_UNCHECKED_MAX:-0}"
           if ! compgen -G "$SHARD_DIR/*.json" >/dev/null 2>&1; then
@@ -462,6 +469,13 @@ jobs:
             echo "mode=full" >> "$GITHUB_OUTPUT"
             exit "$rc"
           fi
+
+      - name: Clean CN shard sidecars
+        # R2190：sidecar 只服务本轮合并；成功/失败都在提交前清掉，避免
+        # 私有 data 分支按 run_id 无限累积中间数据。提交步会把删除重放
+        # 到远端；若本轮未提交，下一轮成功提交时一并清理。
+        if: always() && steps.gate.outputs.skip != 'true'
+        run: rm -rf data/quality/cn_shards
 
       - name: Annotate and classify
         id: annotate
