@@ -1,8 +1,8 @@
 {
-  "ts": "2026-12-01T09:04:17Z",
+  "ts": "2026-12-01T09:20:53Z",
   "updated_at": "2026-12-01T08:18:53Z",
-  "age_s": 2721.3097429275513,
-  "updated_ago": "45m ago",
+  "age_s": 3718.004501104355,
+  "updated_ago": "1h 1m ago",
   "stale": false,
   "unique": 113848,
   "total": 114448,
@@ -108,15 +108,38 @@
   "country_mismatch": 2077,
   "history_records": 547,
   "alive_history_records": 682,
-  "cn_reachable": 18159,
-  "cn_http": 118,
-  "cn_stable": 2594,
-  "cn_served": 20009,
-  "cn_ts": "2026-11-26T09:18:37Z",
-  "cn_by_isp": {},
-  "cn_by_isp_oldest_age_h": null,
-  "cn_isp_pool": 31522,
-  "cn_isp_coverage": {},
+  "cn_reachable": 10350,
+  "cn_http": 89,
+  "cn_stable": 0,
+  "cn_served": 10350,
+  "cn_ts": "2026-12-01T09:11:47Z",
+  "cn_by_isp": {
+    "电信": {
+      "sampled": 17486,
+      "reachable": 10347,
+      "min_ms": 3.5,
+      "median_ms": 193.9
+    },
+    "移动": {
+      "sampled": 17565,
+      "reachable": 10341,
+      "min_ms": 8.8,
+      "median_ms": 195.0
+    },
+    "联通": {
+      "sampled": 17490,
+      "reachable": 10349,
+      "min_ms": 8.4,
+      "median_ms": 200.1
+    }
+  },
+  "cn_by_isp_oldest_age_h": 4.3,
+  "cn_isp_pool": 31715,
+  "cn_isp_coverage": {
+    "电信": 0.5513,
+    "移动": 0.5538,
+    "联通": 0.5515
+  },
   "exit_multi_ip": 2817,
   "exit_multi_region": 777,
   "exit_shared": 12963,
@@ -131,11 +154,11 @@
     "CP": 96,
     "CM": 90
   },
-  "exit_tagged": 30937,
-  "exit_untagged": 585,
-  "exit_untagged_ratio": 0.0186,
-  "exit_marked_multi_region": 87,
-  "exit_marked_multi_exit": 17654,
-  "exit_multi_ip_published": 17654,
-  "exit_multi_region_published": 87
+  "exit_tagged": 31164,
+  "exit_untagged": 551,
+  "exit_untagged_ratio": 0.0174,
+  "exit_marked_multi_region": 90,
+  "exit_marked_multi_exit": 18005,
+  "exit_multi_ip_published": 18005,
+  "exit_multi_region_published": 90
 }
