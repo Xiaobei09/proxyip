@@ -428,8 +428,9 @@ jobs:
           # 至少还有一个 R1790 临期窗口，下一轮可被 expiring 桶优先复测。
           # R1975：全池 13.5k 键已超过单进程 4.5h 预算能测的 6.5k。探测工作
           # 由同工作流的 ``probe`` matrix job（3 个 runner）按稳定哈希分片完成，
-          # 每片只写自己的 sidecar（``cn-shards/*.json``），不写 china.json/
-          # all_cn*。本 job 是**唯一发布者**：下载全部 sidecar，把它们当作
+          # 每片只写自己的 sidecar（私有 data 分支
+          # ``quality/cn_shards/<run_id>/*.json``），不写 china.json/
+          # all_cn*。本 job 是**唯一发布者**：把全部分片 sidecar 当作
           # 本轮已实测条目并入 entries；只对 sidecar 未覆盖的键补测
           # ``CN_PUBLISH_LIMIT`` 条（上限 300），然后一次性生成 CN 清单。
           #
