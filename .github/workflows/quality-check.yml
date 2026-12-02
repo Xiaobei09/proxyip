@@ -27,6 +27,9 @@ jobs:
     env:
       ABUSEIPDB_KEY: ${{ secrets.ABUSEIPDB_KEY }}
       IPQS_KEY: ${{ secrets.IPQS_KEY }}
+      # R2197：vpndetection 匿名 100 次/日/出口；免费 key 去掉该限制。
+      # 未配置 secret 时为空，插件自动退回匿名模式。
+      VPNDETECTION_API_KEY: ${{ secrets.VPNDETECTION_API_KEY }}
       # R1835：官方 CM 检查端点遭 CF 托管挑战时，用仓库变量指向自建同协议
       # Worker；未设置/空值回退官方端点（行为不变）。
       CMI_CHECK_URL: ${{ vars.CMI_CHECK_URL }}
