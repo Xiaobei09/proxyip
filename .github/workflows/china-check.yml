@@ -196,6 +196,11 @@ jobs:
           # 5,000 ≥ 单片目标数，且每源仍受自身配额夹紧，不突破上限。
           CN_CARRIER_REPAIR_LIMIT: "5000"
           CN_CARRIER_REPAIR_ROUNDS: "2"
+          # 产线提速：probe 与 check 统一 registry lane 口径。默认 2 条时
+          # pre-L1 单 lane 实测 55–58min（run 46776801134），是整步长杆；
+          # check job 的 2→3 lane 回放为 2,595–3,271s → 2,365–1,730s。
+          # 4 lane 回放无额外收益且并发更高，故取 3；置 2 即回退默认。
+          CN_REGISTRY_LANES: "3"
         run: |
           set +e
           SHARD_DIR="data/quality/cn_shards/${GITHUB_RUN_ID}"
