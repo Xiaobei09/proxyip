@@ -418,13 +418,17 @@ jobs:
       - name: Pop first queue entry
         run: |
           python - <<'PY'
-          import json
+          import json, time
           from pathlib import Path
           path = Path("data/quality/rep_backfill_queue.json")
           doc = json.loads(path.read_text(encoding="utf-8"))
           jobs = [j for j in (doc.get("jobs") or []) if isinstance(j, dict)]
           if not jobs:
               raise SystemExit("queue emptied by another run; nothing to do")
+          # R2217：旧队列可能没有 created_at（手工生成/旧版本），空队列时
+          # Ensure rotation queue 会立刻重建一整轮。消费时补写一次，后续
+          # consume 会原样保留，3 天窗口从本轮消费开始计算。
+          doc.setdefault("created_at", int(time.time()))
           doc["jobs"] = jobs[1:]
           path.write_text(
               json.dumps(doc, ensure_ascii=False, indent=2) + "\n",
