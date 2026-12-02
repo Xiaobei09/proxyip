@@ -62,6 +62,9 @@ DIRS=(quality raw download diff)
 ARCHIVE_EXCLUDES=(
   # 外部查询缓存：可重查（reputation_cache 单文件曾达 52MB、exit_geo_cache 35MB）
   quality/reputation_cache.json
+  # R2195：信誉缓存超过 85MiB 会拆成 reputation_cache.1.json 等分片；同样只是
+  # 可重查缓存，不进永久归档（live 快照仍保留，供下一轮热启动）。
+  'quality/reputation_cache.*.json'
   quality/exit_geo_cache.json
   quality/exit_geo_multi.json
   quality/ipinfo.json
