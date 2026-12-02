@@ -61,10 +61,23 @@ on:
         description: "Abort a shard after this many HTTP 429s (empty = queue, then 60)"
         default: ""
         required: false
+      # R2210：链式派工在队列空且已到 3 天窗口时重建整轮；手动派工默认
+      # 不改私有队列（保持 R2158 语义），只有显式 yes 才重建。
+      regenerate:
+        description: "R2210: rebuild the rotation queue when empty and due"
+        type: choice
+        options: ["no", "yes"]
+        default: "no"
   # R2123：队列化后必须有人消费。定时轮询私有队列首条，成功后出队，
   # 下一条由下一小时的调度自动接上；空队列只空转 plan（不报假红）。
   schedule:
     - cron: "37 * * * *"
+  # R2210：公开仓的 schedule 事件实测会整段丢失（2026-12-02 08:18Z 起
+  # 全仓无 schedule 触发，回填停摆 9h）。质量链每 2h 必跑，完成即接一次：
+  # 既兜底丢失的 schedule，又在 merges 回填片段后立刻消费下一条。
+  workflow_run:
+    workflows: ["Quality check"]
+    types: [completed]
 
 permissions:
   contents: read
@@ -107,9 +120,12 @@ jobs:
       # 「每源 × 每可达出口，3 天窗口」队列，无需人工写入私有 data 分支。
       # 源名只写进私有队列文件；生成器的 stderr 只打聚合计数（无源身份），
       # mask-sources 已在前一步就位，公开日志里不会出现任何源名。
-      # 手动派工不改队列：派生只属于 schedule 的自动轮换语义。
+      # R2210：自动事件（schedule / workflow_run）与链式派工都可重建；手动
+      # 派工仍默认不改队列，只有 regenerate=yes 才重建。重建还要求上一轮
+      # 已过 3 天窗口（created_at + rotation_days），避免把刚查过的新鲜行
+      # 立刻再查一遍而空转一整轮。
       - name: Ensure rotation queue
-        if: github.event_name == 'schedule'
+        if: github.event_name != 'workflow_dispatch' || inputs.regenerate == 'yes'
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
@@ -123,8 +139,32 @@ jobs:
             [ "$n" = "0" ] && need=1
           fi
           if [ "$need" = "1" ]; then
+            due=$(python - "$queue" <<'PY'
+          import json, sys, time
+          path = sys.argv[1]
+          try:
+              doc = json.load(open(path, encoding="utf-8"))
+          except (OSError, ValueError):
+              doc = {}
+          created = doc.get("created_at")
+          ttl = int(doc.get("rotation_days") or 3) * 86400
+          if isinstance(created, (int, float)) and time.time() < created + ttl:
+              print("no")
+          else:
+              print("yes")
+          PY
+          )
+            if [ "$due" = "no" ]; then
+              echo "rotation queue empty; next round not due yet"
+              exit 0
+            fi
+            coverage_args=()
+            if [ -s data/quality/quality_meta.json ]; then
+              coverage_args+=(--coverage data/quality/quality_meta.json)
+            fi
             python tools/scripts/rep_rotation.py \
               --targets data/valid/all.json \
+              "${coverage_args[@]}" \
               --out "$queue"
             bash .github/scripts/workspace_data.sh commit \
               "chore(data): regenerate reputation rotation queue ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
@@ -399,3 +439,25 @@ jobs:
         run: |
           bash .github/scripts/workspace_data.sh commit \
             "chore(data): rep backfill queue consume ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+
+  # R2210：整轮分片成功后立即自派下一条，不再依赖每小时的 schedule。
+  # GITHUB_TOKEN 派发的 workflow_dispatch 不受「token 事件不触发新 run」
+  # 限制；并发组把新 run 排到本轮之后，此时 consume 已弹出队首。
+  # 失败不链式重试（避免对配额耗尽的源每 10 分钟重打一轮），交给质量链
+  # 完成触发的 workflow_run 每 ~2h 兜底重试同一条。
+  next:
+    name: Chain next run
+    needs: [plan, backfill]
+    if: always() && needs.plan.outputs.count != '0' && needs.backfill.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch next queue entry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run rep-backfill.yml \
+            --repo "$GITHUB_REPOSITORY" \
+            --ref main \
+            -f regenerate=yes
