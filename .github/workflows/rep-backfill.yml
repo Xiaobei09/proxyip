@@ -124,89 +124,36 @@ jobs:
       # 派工仍默认不改队列，只有 regenerate=yes 才重建。重建还要求上一轮
       # 已过 3 天窗口（created_at + rotation_days），避免把刚查过的新鲜行
       # 立刻再查一遍而空转一整轮。
+      # R2222：窗口判定与生成调用下沉到私有 helper；公开 YAML 只保留
+      # 「是否需要重建」的输出和提交动作。
       - name: Ensure rotation queue
+        id: ensure
         if: github.event_name != 'workflow_dispatch' || inputs.regenerate == 'yes'
+        run: |
+          python tools/scripts/rep_queue.py ensure \
+            --queue data/quality/rep_backfill_queue.json \
+            --targets data/valid/all.json \
+            --coverage data/quality/quality_meta.json >> "$GITHUB_OUTPUT"
+
+      - name: Commit rotation queue
+        if: steps.ensure.outputs.regenerated == 'yes'
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
         run: |
-          queue=data/quality/rep_backfill_queue.json
-          need=0
-          if [ ! -s "$queue" ]; then
-            need=1
-          else
-            n=$(python -c 'import json,sys; print(len(json.load(open(sys.argv[1])).get("jobs") or []))' "$queue" 2>/dev/null || echo 0)
-            [ "$n" = "0" ] && need=1
-          fi
-          if [ "$need" = "1" ]; then
-            due=$(python - "$queue" <<'PY'
-          import json, sys, time
-          path = sys.argv[1]
-          try:
-              doc = json.load(open(path, encoding="utf-8"))
-          except (OSError, ValueError):
-              doc = {}
-          created = doc.get("created_at")
-          ttl = int(doc.get("rotation_days") or 3) * 86400
-          if isinstance(created, (int, float)) and time.time() < created + ttl:
-              print("no")
-          else:
-              print("yes")
-          PY
-          )
-            if [ "$due" = "no" ]; then
-              echo "rotation queue empty; next round not due yet"
-              exit 0
-            fi
-            coverage_args=()
-            if [ -s data/quality/quality_meta.json ]; then
-              coverage_args+=(--coverage data/quality/quality_meta.json)
-            fi
-            python tools/scripts/rep_rotation.py \
-              --targets data/valid/all.json \
-              "${coverage_args[@]}" \
-              --out "$queue"
-            bash .github/scripts/workspace_data.sh commit \
-              "chore(data): regenerate reputation rotation queue ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
-          else
-            echo "rotation queue present; no regeneration"
-          fi
+          bash .github/scripts/workspace_data.sh commit \
+            "chore(data): regenerate reputation rotation queue ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
 
       - id: plan
         env:
           SHARDS: ${{ inputs.shards }}
+        # R2222：队列解析、参数解析与目标过滤都下沉到私有 tools 检出，
+        # 公开 YAML 只保留调用骨架与队列路径。
         run: |
-          python - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, os, sys
-          from pathlib import Path
-          # R2122：作业源来自私有队列首条；这里只输出分片数，不输出源身份。
-          # 队列缺失/为空 ⇒ 0 个分片（正常空转，不报假红）。
-          path = Path("data/quality/rep_backfill_queue.json")
-          jobs = []
-          if path.exists():
-              try:
-                  doc = json.loads(path.read_text(encoding="utf-8"))
-                  jobs = [j for j in (doc.get("jobs") or [])
-                          if isinstance(j, dict)]
-              except (OSError, ValueError) as exc:
-                  print(f"::warning::backfill queue unreadable: {exc}")
-          entry = jobs[0] if jobs else {}
-          raw = os.environ.get("SHARDS") or entry.get("shards") or 4
-          # R2032：矩阵上限 12，但下游 --shard-count 必须用夹紧后的 n。
-          n = max(1, min(12, int(raw)))
-          if not jobs:
-              # 定时轮询空队列是常态，不应每小时产生一条 annotation；
-              # 手动派工空转才需要显式提醒。整段 stdout 已重定向到
-              # $GITHUB_OUTPUT，警告必须走 stderr，否则会被当成非法 output
-              # 行令整个 plan job 判红（R2158b）。
-              if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
-                  print("::warning::backfill queue is empty; no shards", file=sys.stderr)
-              print("shards=[]")
-              print("count=0")
-          else:
-              print("shards=" + json.dumps(list(range(n))))
-              print("count=" + str(n))
-          PY
+          python tools/scripts/rep_queue.py plan \
+            --queue data/quality/rep_backfill_queue.json \
+            --shards "$SHARDS" \
+            --event "$GITHUB_EVENT_NAME" >> "$GITHUB_OUTPUT"
 
   backfill:
     name: Reputation backfill shard ${{ matrix.shard }}
@@ -261,52 +208,9 @@ jobs:
           MAX_429_OVERRIDE: ${{ inputs.max_429 }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          python - <<'PY' >> "$GITHUB_ENV"
-          import json, os
-          from pathlib import Path
-
-          path = Path("data/quality/rep_backfill_queue.json")
-          try:
-              doc = json.loads(path.read_text(encoding="utf-8"))
-          except (OSError, ValueError) as exc:
-              raise SystemExit(f"backfill queue unreadable: {exc}")
-          jobs = [j for j in (doc.get("jobs") or []) if isinstance(j, dict)]
-          if not jobs:
-              raise SystemExit("backfill queue is empty")
-          entry = jobs[0]
-          source = entry.get("source")
-          if not isinstance(source, str) or not source.strip() \
-                  or any(ch in source for ch in "\r\n"):
-              raise SystemExit("backfill queue entry has no usable source")
-
-          def pick(name, default):
-              override = os.environ.get(name + "_OVERRIDE") or ""
-              value = override or entry.get(name.lower())
-              return str(default if value in (None, "") else value)
-
-          def choice(name, default):
-              override = os.environ.get(name + "_OVERRIDE") or "auto"
-              if override != "auto":
-                  return override
-              value = entry.get(name.lower())
-              return str(default if value in (None, "") else value)
-
-          values = {
-              "SOURCE_NAME": source.strip(),
-              # 分片数以 plan 夹紧后的输出为准，覆盖项只影响 plan。
-              "SHARDS": os.environ.get("PLAN_SHARDS") or "1",
-              "LIMIT": pick("limit", 1200),
-              "TTL": pick("ttl", 604800),
-              "WORKERS": pick("workers", ""),
-              "DELAY": pick("delay", ""),
-              "MAX_429": pick("max_429", 60),
-              "CN_ONLY": choice("cn_only", "no"),
-              "FORCED": choice("forced", "yes"),
-              "DRY_RUN": os.environ.get("DRY_RUN") or "no",
-          }
-          for key, value in values.items():
-              print(f"{key}={value}")
-          PY
+          python tools/scripts/rep_queue.py resolve \
+            --queue data/quality/rep_backfill_queue.json \
+            --plan-shards "$PLAN_SHARDS" >> "$GITHUB_ENV"
 
       - name: Backfill slice
         id: backfill
@@ -326,21 +230,10 @@ jobs:
           if [ "$CN_ONLY" = "yes" ]; then
             # R2023：只回填 CN 可达键对应的出口行（保留 real_exit）。
             # china.json 的键与 all.json 的 key 同源（入口 ip:port#CC）。
-            python - <<'PY'
-          import json
-          cn = json.load(open("data/quality/china.json", encoding="utf-8"))
-          reach = {
-              k for k, e in (cn.get("proxies") or {}).items()
-              if isinstance(e, dict) and e.get("verdict") == "reachable"
-          }
-          rows = json.load(open("data/valid/all.json", encoding="utf-8"))
-          picked = [r for r in rows if isinstance(r, dict)
-                    and r.get("key") in reach]
-          with open("/tmp/cn_targets.json", "w", encoding="utf-8") as fh:
-              json.dump(picked, fh)
-          print(f"cn targets: {len(picked)}/{len(rows)} rows "
-                f"({len(reach)} reachable keys)")
-          PY
+            python tools/scripts/rep_queue.py cn-targets \
+              --china data/quality/china.json \
+              --targets data/valid/all.json \
+              --out /tmp/cn_targets.json
             targets=/tmp/cn_targets.json
           fi
           timeout --signal=TERM --kill-after=60s 6300s \
@@ -357,22 +250,11 @@ jobs:
         if: always()
         env:
           SHARD: ${{ matrix.shard }}
+        # R2122：片段名中性化，源身份只在私有 meta 内。
         run: |
-          python - <<'PY'
-          import glob, json, os
-          # R2122：片段名中性化，源身份只在私有 meta 内。
-          pattern = ("data/quality/rep_backfill/rep-%s-%s.json"
-                     % (os.environ.get("GITHUB_RUN_ID", "*"),
-                        os.environ["SHARD"]))
-          paths = glob.glob(pattern)
-          if not paths:
-              print("fragment: absent")
-              raise SystemExit(0)
-          doc = json.loads(open(paths[0], encoding="utf-8").read())
-          meta = doc.get("meta") or {}
-          print(f"fragment: {paths[0]} ts={meta.get('ts')} "
-                f"rows={len(doc.get('proxies') or {})}")
-          PY
+          python tools/scripts/rep_queue.py summary \
+            --run-id "$GITHUB_RUN_ID" \
+            --shard "$SHARD"
 
       # 只推本分片的片段；workspace_data.sh 只重放本 job 改过的路径。
       - name: Commit fragment
@@ -416,25 +298,12 @@ jobs:
         run: bash .github/scripts/workspace_data.sh checkout
 
       - name: Pop first queue entry
+        # R2217：旧队列可能没有 created_at（手工生成/旧版本），空队列时
+        # Ensure rotation queue 会立刻重建一整轮。消费时补写一次，后续
+        # consume 会原样保留，3 天窗口从本轮消费开始计算。
         run: |
-          python - <<'PY'
-          import json, time
-          from pathlib import Path
-          path = Path("data/quality/rep_backfill_queue.json")
-          doc = json.loads(path.read_text(encoding="utf-8"))
-          jobs = [j for j in (doc.get("jobs") or []) if isinstance(j, dict)]
-          if not jobs:
-              raise SystemExit("queue emptied by another run; nothing to do")
-          # R2217：旧队列可能没有 created_at（手工生成/旧版本），空队列时
-          # Ensure rotation queue 会立刻重建一整轮。消费时补写一次，后续
-          # consume 会原样保留，3 天窗口从本轮消费开始计算。
-          doc.setdefault("created_at", int(time.time()))
-          doc["jobs"] = jobs[1:]
-          path.write_text(
-              json.dumps(doc, ensure_ascii=False, indent=2) + "\n",
-              encoding="utf-8")
-          print(f"queue: consumed 1 entry; remaining {len(doc['jobs'])}")
-          PY
+          python tools/scripts/rep_queue.py pop \
+            --queue data/quality/rep_backfill_queue.json
 
       - name: Commit queue
         env:
