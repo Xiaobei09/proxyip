@@ -124,53 +124,25 @@ jobs:
       # 派工仍默认不改队列，只有 regenerate=yes 才重建。重建还要求上一轮
       # 已过 3 天窗口（created_at + rotation_days），避免把刚查过的新鲜行
       # 立刻再查一遍而空转一整轮。
+      # R2222：窗口判定与生成调用下沉到私有 helper；公开 YAML 只保留
+      # 「是否需要重建」的输出和提交动作。
       - name: Ensure rotation queue
+        id: ensure
         if: github.event_name != 'workflow_dispatch' || inputs.regenerate == 'yes'
+        run: |
+          python tools/scripts/rep_queue.py ensure \
+            --queue data/quality/rep_backfill_queue.json \
+            --targets data/valid/all.json \
+            --coverage data/quality/quality_meta.json >> "$GITHUB_OUTPUT"
+
+      - name: Commit rotation queue
+        if: steps.ensure.outputs.regenerated == 'yes'
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
         run: |
-          queue=data/quality/rep_backfill_queue.json
-          need=0
-          if [ ! -s "$queue" ]; then
-            need=1
-          else
-            n=$(python -c 'import json,sys; print(len(json.load(open(sys.argv[1])).get("jobs") or []))' "$queue" 2>/dev/null || echo 0)
-            [ "$n" = "0" ] && need=1
-          fi
-          if [ "$need" = "1" ]; then
-            due=$(python - "$queue" <<'PY'
-          import json, sys, time
-          path = sys.argv[1]
-          try:
-              doc = json.load(open(path, encoding="utf-8"))
-          except (OSError, ValueError):
-              doc = {}
-          created = doc.get("created_at")
-          ttl = int(doc.get("rotation_days") or 3) * 86400
-          if isinstance(created, (int, float)) and time.time() < created + ttl:
-              print("no")
-          else:
-              print("yes")
-          PY
-          )
-            if [ "$due" = "no" ]; then
-              echo "rotation queue empty; next round not due yet"
-              exit 0
-            fi
-            coverage_args=()
-            if [ -s data/quality/quality_meta.json ]; then
-              coverage_args+=(--coverage data/quality/quality_meta.json)
-            fi
-            python tools/scripts/rep_rotation.py \
-              --targets data/valid/all.json \
-              "${coverage_args[@]}" \
-              --out "$queue"
-            bash .github/scripts/workspace_data.sh commit \
-              "chore(data): regenerate reputation rotation queue ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
-          else
-            echo "rotation queue present; no regeneration"
-          fi
+          bash .github/scripts/workspace_data.sh commit \
+            "chore(data): regenerate reputation rotation queue ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
 
       - id: plan
         env:
