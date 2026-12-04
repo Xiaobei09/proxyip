@@ -1,0 +1,361 @@
+name: Google region scan
+
+# R2241：Google 送中全量扫描（24h 覆盖所有 CN 可达键）。
+#
+# 背景：``google_region_probe.py`` 单键探测五个公开 CF Google 反代；原先
+# 只做抽样，docs 明确不接入全量流水线。用户要求「全量 CI，24h 覆盖全部
+# cn 可达 ip」，本链因此把 ``data/valid/all_cn.txt`` 的全部键按步长切成
+# N 片（默认 20，账号 20 job 槽位），每片低并发探测，最后合并。
+#
+# 数据面：公开仓禁止 artifact（R2190：artifact 不经过 mask-sources，会
+# 泄露源名/中间数据）。每片只把**小体积分片摘要**写进私有 data 分支
+# ``quality/google.region.shard-NN.json``；原始 JSONL 留在 runner 临时目录，
+# 不提交。publish job 只采信带本轮 ``GITHUB_RUN_ID`` 且 keys digest 匹配的
+# 摘要，旧摘要/池变化不会冒充本轮覆盖。
+#
+# 调度：每 6h 检查一次，上次成功 sidecar 覆盖 100% 且年龄 <20h 就跳过；
+# 失败轮（sidecar 覆盖率 <1 或年龄超限）会在下一个 6h 槽位自动重试。
+# 这样正常约 24h 一轮，失败时最多等 6h，且不搞自派发链。
+#
+# 并发：默认 20 片 × 4 worker = 80 个并发键；每个公开端点约 16 个并发，
+# 低于「全池猛刷」量级。单请求 10s、每片软截止 5h，超时保留已完成摘要，
+# 覆盖率门禁判红，下一槽位重试。
+
+on:
+  workflow_dispatch:
+    inputs:
+      shards:
+        description: "Number of shards (1-24; 20 fits the account's 20-job slot budget)"
+        required: false
+        default: "20"
+      workers:
+        description: "Concurrent keys per shard (keep low: public shared endpoints)"
+        required: false
+        default: "4"
+      limit:
+        description: "Per-shard key limit (0=full pool; use small value for smoke test)"
+        required: false
+        default: "0"
+      request_timeout:
+        description: "Per-request timeout seconds"
+        required: false
+        default: "10"
+      probe_timeout:
+        description: "Per-shard soft deadline seconds (partial results kept)"
+        required: false
+        default: "18000"
+      force:
+        description: "Ignore the 20h freshness gate (true/false)"
+        required: false
+        default: "true"
+      require_coverage:
+        description: "Fail the run when coverage <100% (true/false; false for smoke tests)"
+        required: false
+        default: "true"
+  schedule:
+    - cron: "17 */6 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: google-region
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan shards / freshness
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      run: ${{ steps.due.outputs.run }}
+      count: ${{ steps.gen.outputs.count }}
+      shards: ${{ steps.gen.outputs.shards }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Checkout build helpers (tracking main)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ secrets.TOOLS_REPO }}
+          ref: main
+          token: ${{ secrets.TOOLS_PAT }}
+          path: tools
+
+      - name: Mask source identities
+        uses: ./.github/actions/mask-sources
+
+      - name: Mount working data
+        env:
+          TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
+          TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
+        run: bash .github/scripts/workspace_data.sh checkout
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Decide whether a full scan is due
+        id: due
+        env:
+          FORCE: ${{ inputs.force || 'false' }}
+        run: |
+          ARGS=()
+          if [ "${FORCE}" = "true" ]; then
+            ARGS+=(--force)
+          fi
+          python tools/scripts/google_region_scan.py due \
+            --file data/quality/google.region.json \
+            --max-age-hours 20 \
+            --min-coverage 1.0 \
+            --github-output "${GITHUB_OUTPUT}" \
+            "${ARGS[@]}"
+
+      - name: Generate shard matrix
+        id: gen
+        env:
+          COUNT: ${{ inputs.shards || '20' }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          raw = os.environ.get("COUNT") or "20"
+          try:
+              n = int(raw)
+          except ValueError:
+              n = 20
+          n = max(1, min(24, n))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"count={n}\n")
+              fh.write("shards=" + json.dumps(list(range(n))) + "\n")
+          print(f"plan shards: {n}")
+          PY
+
+  probe:
+    name: Google region shard ${{ matrix.shard }}
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    # 软截止 5h；job 350min 给摘要/提交留余量。
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    env:
+      SHARDS: ${{ needs.plan.outputs.count }}
+      WORKERS: ${{ inputs.workers || '4' }}
+      LIMIT: ${{ inputs.limit || '0' }}
+      REQUEST_TIMEOUT: ${{ inputs.request_timeout || '10' }}
+      PROBE_TIMEOUT: ${{ inputs.probe_timeout || '18000' }}
+      RUN_ID: ${{ github.run_id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Checkout build helpers (tracking main)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ secrets.TOOLS_REPO }}
+          ref: main
+          token: ${{ secrets.TOOLS_PAT }}
+          path: tools
+
+      - name: Mask source identities
+        uses: ./.github/actions/mask-sources
+
+      - name: Mount working data
+        env:
+          TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
+          TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
+        run: bash .github/scripts/workspace_data.sh checkout
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Plan shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          python tools/scripts/google_region_scan.py plan \
+            --pool data/valid/all_cn.txt \
+            --shard "${SHARD}" \
+            --shards "${SHARDS}" \
+            --limit "${LIMIT}" \
+            --out "${RUNNER_TEMP}/keys.txt"
+
+      - name: Probe shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          JSONL="${RUNNER_TEMP}/google-region.${GITHUB_RUN_ID}.${SHARD}.jsonl"
+          : > "${JSONL}"
+          set +e
+          timeout --signal=TERM --kill-after=30s "${PROBE_TIMEOUT}s" \
+            python tools/scripts/google_region_probe.py \
+              --input "${RUNNER_TEMP}/keys.txt" \
+              --json \
+              --workers "${WORKERS}" \
+              --timeout "${REQUEST_TIMEOUT}" \
+              > "${JSONL}"
+          rc=$?
+          set -e
+          echo "probe shard=${SHARD} rc=${rc} lines=$(wc -l < "${JSONL}")"
+          if [ "${rc}" -eq 124 ] || [ "${rc}" -eq 137 ] || [ "${rc}" -eq 143 ]; then
+            echo "::warning::shard ${SHARD} hit ${PROBE_TIMEOUT}s; partial results kept"
+            exit 0
+          fi
+          exit "${rc}"
+
+      - name: Summarize shard
+        if: always()
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          JSONL="${RUNNER_TEMP}/google-region.${GITHUB_RUN_ID}.${SHARD}.jsonl"
+          if [ ! -f "${JSONL}" ]; then
+            : > "${JSONL}"
+          fi
+          PAD="$(printf '%02d' "${SHARD}")"
+          python tools/scripts/google_region_scan.py merge \
+            --pool "${RUNNER_TEMP}/keys.txt" \
+            --results-dir "${JSONL}" \
+            --shards "${SHARDS}" \
+            --shard "${SHARD}" \
+            --run-id "${RUN_ID}" \
+            --out "data/quality/google.region.shard-${PAD}.json"
+
+      # 只推本分片的摘要；workspace_data.sh 只重放本 job 改过的路径。
+      # 分片错开几秒，降低同一快照分支的 force-with-lease 冲突。
+      - name: Commit shard summary
+        if: always()
+        env:
+          TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
+          TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          sleep $((SHARD * 2))
+          bash .github/scripts/workspace_data.sh commit \
+            "chore(data): google region shard ${SHARD} (${GITHUB_RUN_ID})"
+
+  publish:
+    name: Merge and gate
+    needs: [plan, probe]
+    if: always() && needs.plan.outputs.run == 'true' && needs.probe.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SHARDS: ${{ needs.plan.outputs.count }}
+      LIMIT: ${{ inputs.limit || '0' }}
+      RUN_ID: ${{ github.run_id }}
+      REQUIRE_COVERAGE: ${{ inputs.require_coverage || 'true' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Checkout build helpers (tracking main)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ secrets.TOOLS_REPO }}
+          ref: main
+          token: ${{ secrets.TOOLS_PAT }}
+          path: tools
+
+      - name: Mask source identities
+        uses: ./.github/actions/mask-sources
+
+      - name: Mount working data
+        env:
+          TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
+          TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
+        run: bash .github/scripts/workspace_data.sh checkout
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Merge shard summaries
+        run: |
+          ARGS=()
+          if [ "${LIMIT}" != "0" ]; then
+            # 冒烟只测每片前 N 键，分片摘要的 digest 不是全量片；跳过
+            # digest 校验（run_id 仍强制），覆盖率会低，由 require_coverage 控制。
+            ARGS+=(--no-digest)
+          fi
+          python tools/scripts/google_region_scan.py merge-shards \
+            --pool data/valid/all_cn.txt \
+            --summaries-dir data/quality \
+            --shards "${SHARDS}" \
+            --run-id "${RUN_ID}" \
+            "${ARGS[@]}" \
+            --out data/quality/google.region.json
+
+      - name: Write step summary
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          path = Path("data/quality/google.region.json")
+          if not path.exists():
+              print("google.region.json: absent")
+              raise SystemExit(0)
+          doc = json.loads(path.read_text(encoding="utf-8"))
+          if doc.get("run_id") != os.environ.get("GITHUB_RUN_ID"):
+              print("google.region.json: stale (run_id mismatch); skip summary")
+              raise SystemExit(0)
+          verdicts = doc.get("verdicts") or {}
+          lines = [
+              "## Google 送中全量扫描",
+              "",
+              f"- run: `{os.environ.get('GITHUB_RUN_ID')}`",
+              f"- pool: {doc.get('pool')} / checked: {doc.get('checked')} / coverage: {float(doc.get('coverage') or 0):.2%}",
+              f"- clean: {verdicts.get('clean')} / hk: {verdicts.get('hk')} / send_cn: {verdicts.get('send_cn')} / dead: {verdicts.get('dead')} / captcha: {verdicts.get('captcha')} / unknown: {verdicts.get('unknown')}",
+              f"- missing shards: {doc.get('missing_shards')}",
+          ]
+          send = doc.get("send_cn") or []
+          if send:
+              lines += ["", "### send_cn 样例", ""]
+              lines += [
+                  f"- `{row.get('key')}` gl={row.get('gl') or '-'}"
+                  for row in send[:20]
+              ]
+          text = "\n".join(lines) + "\n"
+          Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text(
+              text, encoding="utf-8"
+          )
+          print(text)
+          PY
+
+      # 先提交再判门禁：覆盖率不足时 partial 数据也要落到私有分支，
+      # 下一槽位才能看到缺片并重试。
+      - name: Commit full sidecar
+        if: always()
+        env:
+          TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
+          TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
+        run: |
+          bash .github/scripts/workspace_data.sh commit \
+            "chore(data): refresh Google region full scan (${GITHUB_RUN_ID})"
+
+      - name: Coverage gate
+        if: env.REQUIRE_COVERAGE == 'true'
+        run: |
+          python tools/scripts/google_region_scan.py gate \
+            --file data/quality/google.region.json \
+            --min-coverage 1.0 \
+            --run-id "${RUN_ID}"

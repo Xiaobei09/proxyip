@@ -77,6 +77,9 @@ ARCHIVE_EXCLUDES=(
   # R1983：多 runner 回填片段是「传输中」的缓存行，合并后已进
   # reputation_cache.json；不归档，避免每小时分片永久累积涨大历史。
   quality/rep_backfill
+  # R2241：Google 区域扫描的分片摘要是「传输中」的行，合并后已进
+  # quality/google.region.json；不归档，避免每 6h 二十个分片永久累积。
+  'quality/google.region.shard-*.json'
   # 单轮断点 / 滚动状态：由归档快照或公开仓 valid 历史可重建
   quality/china.partial.json
   quality/node_seen.json
