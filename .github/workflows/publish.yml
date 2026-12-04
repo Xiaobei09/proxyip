@@ -58,7 +58,7 @@ jobs:
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
-        run: bash .github/scripts/workspace_data.sh checkout
+        run: bash tools/scripts/workspace_data.sh checkout
 
       - name: Mark job start
         run: touch .jobstart
@@ -145,7 +145,7 @@ jobs:
       - name: Commit changes
         if: steps.gate.outputs.skip != 'true' && steps.stats.outcome == 'success' && steps.export.outcome == 'success'
         run: |
-          bash .github/scripts/commit_data.sh "chore(data): stats & charts ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+          bash tools/scripts/commit_data.sh "chore(data): stats & charts ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
 
       # jsDelivr 的 @main 缓存不随仓库更新失效——README 图片会长期停留在
       # 旧版（曾出现空占位图被缓存数日）。提交后对本轮变更的产物逐个 purge。
@@ -188,12 +188,14 @@ jobs:
         uses: ./public/.github/actions/mask-sources
 
       # 中间产物只在 CI 工作区挂载；公开仓只保留 valid/output。
-      # 本工作流的公开检出在 ./public，故脚本在 public 根内执行。
+      # 本工作流的公开检出在 ./public、工具目录在仓库根 ./tools，故在 public
+      # 根内用 ../tools 调用；脚本按 git toplevel 定位 data/，挂载点仍是
+      # public/data（find_alias 的 ../tools 回退正是为这种子检出布局）。
       - name: Mount working data
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
-        run: cd public && bash .github/scripts/workspace_data.sh checkout
+        run: cd public && bash ../tools/scripts/workspace_data.sh checkout
 
       # 历史信誉跨强推保留：cards 分支是无历史孤儿提交，构建前把上一轮
       # history/score_history.jsonl 取回。--filter=blob:none 只拉提交/树与
@@ -313,7 +315,7 @@ jobs:
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
-        run: bash .github/scripts/workspace_data.sh checkout
+        run: bash tools/scripts/workspace_data.sh checkout
 
       - name: Set up Python
         uses: actions/setup-python@v7

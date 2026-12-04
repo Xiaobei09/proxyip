@@ -174,7 +174,7 @@ jobs:
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
-        run: bash .github/scripts/workspace_data.sh checkout
+        run: bash tools/scripts/workspace_data.sh checkout
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -249,7 +249,7 @@ jobs:
               rm -f "$WORKSPACE/quality/china.partial.json"
             fi
           fi
-          bash .github/scripts/workspace_data.sh commit \
+          bash tools/scripts/workspace_data.sh commit \
             "chore(data): CN shard $SHARD sidecar ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
 
   check:
@@ -285,7 +285,7 @@ jobs:
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
-        run: bash .github/scripts/workspace_data.sh checkout
+        run: bash tools/scripts/workspace_data.sh checkout
 
       - name: Mark job start
         run: touch .jobstart
@@ -559,7 +559,7 @@ jobs:
         env:
           COMMIT_DATA_CN_WRITER: china-check
         run: |
-          bash .github/scripts/commit_data.sh "chore(data): reachability check ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+          bash tools/scripts/commit_data.sh "chore(data): reachability check ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
 
       # R595：自派发下一轮（用户「一轮结束立刻下一轮」）。平台对 cron 绝对
       # 触发率封顶（R517 实测 ≈标称的 10%，1 次/4–5h）⇒ 只有带 PAT 的

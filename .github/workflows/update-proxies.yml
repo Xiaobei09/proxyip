@@ -45,7 +45,7 @@ jobs:
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
-        run: bash .github/scripts/workspace_data.sh checkout
+        run: bash tools/scripts/workspace_data.sh checkout
 
       - name: Mark job start
         run: touch .jobstart
@@ -130,4 +130,4 @@ jobs:
         # 下载步是重网络步，按 R254 **刻意不加** always()（只放行提交门）。
         if: always() && steps.download.outcome != 'failure' && steps.validate.outcome != 'failure'
         run: |
-          bash .github/scripts/commit_data.sh "chore(data): update proxy list ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+          bash tools/scripts/commit_data.sh "chore(data): update proxy list ($(date -u +%Y-%m-%dT%H:%M:%SZ))"

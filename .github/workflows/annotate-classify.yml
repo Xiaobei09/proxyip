@@ -50,7 +50,7 @@ jobs:
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
-        run: bash .github/scripts/workspace_data.sh checkout
+        run: bash tools/scripts/workspace_data.sh checkout
 
       - name: Mark job start
         run: touch .jobstart
@@ -150,4 +150,4 @@ jobs:
         # success()，须显式恢复）
         if: success() && steps.gate.outputs.skip != 'true' && steps.annotate.outcome == 'success' && steps.build.outcome == 'success' && steps.verify.outcome == 'success'
         run: |
-          bash .github/scripts/commit_data.sh "chore(data): suffix filling & node classification ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+          bash tools/scripts/commit_data.sh "chore(data): suffix filling & node classification ($(date -u +%Y-%m-%dT%H:%M:%SZ))"

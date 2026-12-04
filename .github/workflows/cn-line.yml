@@ -144,7 +144,7 @@ jobs:
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
-        run: bash .github/scripts/workspace_data.sh checkout
+        run: bash tools/scripts/workspace_data.sh checkout
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -234,7 +234,7 @@ jobs:
           # 24 片会在同一分钟内提交同一快照分支；按分片错开几秒，
           # 降低 force-with-lease 冲突概率（脚本本身仍有 5 次重试）。
           sleep $((SHARD * 2))
-          bash .github/scripts/workspace_data.sh commit \
+          bash tools/scripts/workspace_data.sh commit \
             "chore(data): refresh CN line evidence shard $SHARD ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
 
   dispatch:

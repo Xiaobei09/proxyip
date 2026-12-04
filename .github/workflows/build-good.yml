@@ -62,7 +62,7 @@ jobs:
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
-        run: bash .github/scripts/workspace_data.sh checkout
+        run: bash tools/scripts/workspace_data.sh checkout
 
       - name: Mark job start
         run: touch .jobstart
@@ -119,4 +119,4 @@ jobs:
       - name: Commit changes
         if: steps.gate.outputs.skip != 'true' && steps.good.outcome == 'success' && steps.verify.outcome == 'success'
         run: |
-          bash .github/scripts/commit_data.sh "chore(data): good tiers & variants ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+          bash tools/scripts/commit_data.sh "chore(data): good tiers & variants ($(date -u +%Y-%m-%dT%H:%M:%SZ))"

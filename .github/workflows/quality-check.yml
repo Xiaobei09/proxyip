@@ -63,7 +63,7 @@ jobs:
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
-        run: bash .github/scripts/workspace_data.sh checkout
+        run: bash tools/scripts/workspace_data.sh checkout
 
       - name: Mark job start
         run: touch .jobstart
@@ -208,4 +208,4 @@ jobs:
         # 用 `== 'success'` 会让提交永不发生。真实探测失败仍拦住提交。
         if: always() && steps.gate.outputs.skip != 'true' && steps.quality.outcome != 'failure' && steps.annotate.outcome == 'success'
         run: |
-          bash .github/scripts/commit_data.sh "chore(data): quality check + suffix filling ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+          bash tools/scripts/commit_data.sh "chore(data): quality check + suffix filling ($(date -u +%Y-%m-%dT%H:%M:%SZ))"

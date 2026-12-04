@@ -92,7 +92,7 @@ jobs:
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
-        run: bash .github/scripts/workspace_data.sh checkout
+        run: bash tools/scripts/workspace_data.sh checkout
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -175,7 +175,7 @@ jobs:
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
-        run: bash .github/scripts/workspace_data.sh checkout
+        run: bash tools/scripts/workspace_data.sh checkout
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -244,7 +244,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: |
           sleep $((SHARD * 2))
-          bash .github/scripts/workspace_data.sh commit \
+          bash tools/scripts/workspace_data.sh commit \
             "chore(data): google region shard ${SHARD} (${GITHUB_RUN_ID})"
 
   publish:
@@ -279,7 +279,7 @@ jobs:
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
-        run: bash .github/scripts/workspace_data.sh checkout
+        run: bash tools/scripts/workspace_data.sh checkout
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -349,7 +349,7 @@ jobs:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
         run: |
-          bash .github/scripts/workspace_data.sh commit \
+          bash tools/scripts/workspace_data.sh commit \
             "chore(data): refresh Google region full scan (${GITHUB_RUN_ID})"
 
       - name: Coverage gate

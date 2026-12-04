@@ -114,7 +114,7 @@ jobs:
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
-        run: bash .github/scripts/workspace_data.sh checkout
+        run: bash tools/scripts/workspace_data.sh checkout
 
       # R2158：轮换由调度自持——私有队列空了就从注册表重新派生一整轮
       # 「每源 × 每可达出口，3 天窗口」队列，无需人工写入私有 data 分支。
@@ -141,7 +141,7 @@ jobs:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
         run: |
-          bash .github/scripts/workspace_data.sh commit \
+          bash tools/scripts/workspace_data.sh commit \
             "chore(data): regenerate reputation rotation queue ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
 
       - id: plan
@@ -188,7 +188,7 @@ jobs:
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
-        run: bash .github/scripts/workspace_data.sh checkout
+        run: bash tools/scripts/workspace_data.sh checkout
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -264,7 +264,7 @@ jobs:
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
           SHARD: ${{ matrix.shard }}
         run: |
-          bash .github/scripts/workspace_data.sh commit \
+          bash tools/scripts/workspace_data.sh commit \
             "chore(data): rep backfill shard $SHARD ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
 
   # R2123：只有整轮分片全部成功才出队；任一分片失败/取消则保留队首，
@@ -295,7 +295,7 @@ jobs:
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
-        run: bash .github/scripts/workspace_data.sh checkout
+        run: bash tools/scripts/workspace_data.sh checkout
 
       - name: Pop first queue entry
         # R2217：旧队列可能没有 created_at（手工生成/旧版本），空队列时
@@ -310,7 +310,7 @@ jobs:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
         run: |
-          bash .github/scripts/workspace_data.sh commit \
+          bash tools/scripts/workspace_data.sh commit \
             "chore(data): rep backfill queue consume ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
 
   # R2210：整轮分片成功后立即自派下一条，不再依赖每小时的 schedule。
