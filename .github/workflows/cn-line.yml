@@ -19,8 +19,9 @@ name: CN line evidence
 # 调度：R2132 起自派发链每轮约 8.5min（约 7 轮/h），cron :09/:39 只作
 # 兜底（平台 cron 实测丢弃率很高，同 china-check 的 R351 观测）；
 # ``concurrency`` 串行化保证不会重叠。24 片矩阵按 ``shards`` 输入裁剪，
-# 默认 14 片；每片选 360 靶，实际派工 256 个有效靶位（快源 240 +
-# 全站 MTR 8 + 30s/靶节拍 trace 8）。R2138 起快源只对 partial 键打
+# 默认 14 片；R2236 起每片选 480 靶（旧 360 输入自动升级），
+# 五源轮转各 ~88 靶，让 globalping/tcptest/checkhost/chahu/fb4 同轮
+# 各产 500+ keys。R2138 起快源只对 partial 键打
 # **缺失运营商**的探针（缺 1 家=1 探针、缺 2 家=2），单靶成本 3→1–2，
 # 同一匿名配额可覆盖约 3 倍目标；快源并发 4→12 保持单轮墙钟不变。
 # R2128 已把零产通道从私有工具注册表移除；R2129 起三源并发执行；
@@ -45,9 +46,9 @@ on:
         required: false
         default: "14"
       targets:
-        description: "Targets selected per shard (actual dispatches are capped by source caps; R2138: 360)"
+        description: "Targets per shard (R2236: 480 for five 500-key sources; legacy 360 is auto-upgraded)"
         required: false
-        default: "360"
+        default: "480"
       per_source:
         description: "Per-source cap per shard (R2138: fast source 240 probes)"
         required: false
@@ -114,6 +115,9 @@ jobs:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     env:
       PROXYIP_REQUIRE_BUNDLE: "1"
+      # R2236：旧自派发轮仍带 targets=360；这里把 360 统一升级到 480，
+      # 新派发轮直接传 480。其它显式值（如调试用 120）保留。
+      CN_LINE_TARGETS: ${{ inputs.targets == '360' && '480' || inputs.targets || '480' }}
       CN_LINE_DEADLINE_SECONDS: ${{ inputs.deadline || '1800' }}
       CN_LINE_FORCE_TAGS: ${{ inputs.force_tags || '' }}
     steps:
@@ -154,7 +158,7 @@ jobs:
             --source data/valid/all.txt \
             --cn-line-only \
             --cn-line-shard "${{ matrix.shard }}/${{ inputs.shards || '14' }}" \
-            --cn-line-targets "${{ inputs.targets || '360' }}" \
+            --cn-line-targets "${CN_LINE_TARGETS}" \
             --cn-line-per-source "${{ inputs.per_source || '240' }}" \
             "${FORCE_ARGS[@]}"
 
@@ -207,7 +211,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.DISPATCH_PAT || secrets.TOOLS_PAT }}
           SHARDS: ${{ inputs.shards || '14' }}
-          TARGETS: ${{ inputs.targets || '360' }}
+          # R2236：正常轮固定 480；即便当前轮是旧的 360 输入，下一轮也升级。
+          TARGETS: "480"
           PER_SOURCE: ${{ inputs.per_source || '240' }}
           DEADLINE: ${{ inputs.deadline || '1800' }}
           FORCE_TAGS: ${{ inputs.force_tags || '' }}
@@ -266,7 +271,7 @@ jobs:
               sys.exit(0)
           passthrough = {
               "shards": os.environ.get("SHARDS") or "14",
-              "targets": os.environ.get("TARGETS") or "360",
+              "targets": os.environ.get("TARGETS") or "480",
               "per_source": os.environ.get("PER_SOURCE") or "240",
               "deadline": os.environ.get("DEADLINE") or "1800",
               "dispatch_next": "true",
@@ -275,7 +280,7 @@ jobs:
               # R2141：force_tags 是**一次性核对**，不随自派发继承；下一轮
               # 强制回到正常吞吐，避免抽样轮的小分片/小靶数拖慢整条链。
               passthrough.update(
-                  shards="14", targets="360", per_source="240")
+                  shards="14", targets="480", per_source="240")
           # gh workflow run 的 -f 必须逐对传，不能用 "k=v" 位置参数。
           d = gh("workflow", "run", WF, "--repo", repo,
                  *[part for k, v in passthrough.items()
