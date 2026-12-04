@@ -120,22 +120,7 @@ jobs:
         env:
           COUNT: ${{ inputs.shards || '20' }}
         run: |
-          python3 - <<'PY'
-          import json
-          import os
-
-          raw = os.environ.get("COUNT") or "20"
-          try:
-              n = int(raw)
-          except ValueError:
-              n = 20
-          n = max(1, min(24, n))
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
-              fh.write(f"count={n}\n")
-              fh.write("shards=" + json.dumps(list(range(n))) + "\n")
-          print(f"plan shards: {n}")
-          PY
-
+          python3 tools/scripts/workflow_plan.py --default 20 --write-count
   probe:
     name: Google region shard ${{ matrix.shard }}
     needs: plan
@@ -305,42 +290,7 @@ jobs:
       - name: Write step summary
         if: always()
         run: |
-          python - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          path = Path("data/quality/google.region.json")
-          if not path.exists():
-              print("google.region.json: absent")
-              raise SystemExit(0)
-          doc = json.loads(path.read_text(encoding="utf-8"))
-          if doc.get("run_id") != os.environ.get("GITHUB_RUN_ID"):
-              print("google.region.json: stale (run_id mismatch); skip summary")
-              raise SystemExit(0)
-          verdicts = doc.get("verdicts") or {}
-          lines = [
-              "## Google 送中全量扫描",
-              "",
-              f"- run: `{os.environ.get('GITHUB_RUN_ID')}`",
-              f"- pool: {doc.get('pool')} / checked: {doc.get('checked')} / coverage: {float(doc.get('coverage') or 0):.2%}",
-              f"- clean: {verdicts.get('clean')} / hk: {verdicts.get('hk')} / send_cn: {verdicts.get('send_cn')} / dead: {verdicts.get('dead')} / captcha: {verdicts.get('captcha')} / unknown: {verdicts.get('unknown')}",
-              f"- missing shards: {doc.get('missing_shards')}",
-          ]
-          send = doc.get("send_cn") or []
-          if send:
-              lines += ["", "### send_cn 样例", ""]
-              lines += [
-                  f"- `{row.get('key')}` gl={row.get('gl') or '-'}"
-                  for row in send[:20]
-              ]
-          text = "\n".join(lines) + "\n"
-          Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text(
-              text, encoding="utf-8"
-          )
-          print(text)
-          PY
-
+          python3 tools/scripts/google_region_summary.py
       # 先提交再判门禁：覆盖率不足时 partial 数据也要落到私有分支，
       # 下一槽位才能看到缺片并重试。
       - name: Commit full sidecar

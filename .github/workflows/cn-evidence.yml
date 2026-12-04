@@ -90,22 +90,7 @@ jobs:
       - name: Show summary
         if: always()
         run: |
-          python - <<'PY'
-          import json
-          from pathlib import Path
-
-          path = Path("data/quality/china.evidence.json")
-          if not path.exists():
-              print("evidence sidecar: absent")
-              raise SystemExit(0)
-          doc = json.loads(path.read_text(encoding="utf-8"))
-          keys = doc.get("keys") or {}
-          readings = sum(len((row or {}).get("isp_ms") or {})
-                         for row in keys.values())
-          print(f"evidence sidecar: ts={doc.get('ts', '?')} "
-                f"keys={len(keys)} carrier-readings={readings}")
-          PY
-
+          python3 tools/scripts/sidecar_stats.py --kind evidence --path data/quality/china.evidence.json
       # 只推 sidecar（工作区快照分支）。workspace_data.sh commit 只重放本
       # job 改过的路径，故不会覆盖其他链写入的 china.json。
       # ``always()``：脚本按源增量落盘，即使最后被 shell 硬超时打断，已完成

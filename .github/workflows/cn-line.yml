@@ -89,24 +89,19 @@ jobs:
     outputs:
       shards: ${{ steps.gen.outputs.shards }}
     steps:
+      - name: Checkout build helpers (tracking main)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ secrets.TOOLS_REPO }}
+          ref: main
+          token: ${{ secrets.TOOLS_PAT }}
+          path: tools
+
       - id: gen
         env:
           COUNT: ${{ inputs.shards || '14' }}
         run: |
-          python3 - <<'PY'
-          import json, os
-
-          raw = os.environ.get("COUNT") or "14"
-          try:
-              n = int(raw)
-          except ValueError:
-              n = 14
-          n = max(1, min(24, n))
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
-              fh.write("shards=" + json.dumps(list(range(n))) + "\n")
-          print(f"plan shards: {n}")
-          PY
-
+          python3 tools/scripts/workflow_plan.py --default 14
   line:
     name: Line evidence shard ${{ matrix.shard }}
     needs: plan
@@ -204,24 +199,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          python - <<'PY'
-          import json, os
-          from pathlib import Path
-
-          path = Path(f"data/quality/china.lines.{os.environ['SHARD']}.json")
-          if not path.exists():
-              print("line sidecar: absent")
-              raise SystemExit(0)
-          doc = json.loads(path.read_text(encoding="utf-8"))
-          keys = doc.get("keys") or {}
-          evidenced = sum(
-              1 for row in keys.values()
-              if isinstance(row, dict)
-              and (row.get("lines") or row.get("lines_by_carrier")))
-          print(f"line sidecar: ts={doc.get('ts', '?')} "
-                f"keys={len(keys)} evidenced={evidenced}")
-          PY
-
+          python3 tools/scripts/sidecar_stats.py --kind lines --path "data/quality/china.lines.${SHARD}.json"
       # 只推本分片的 sidecar；workspace_data.sh 只重放本 job 改过的路径。
       # ``always()``：脚本按源增量落盘，硬超时打断时已完成源的证据也要保留。
       - name: Commit line sidecar
@@ -243,6 +221,14 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.dispatch_next != 'false') }}
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout build helpers (tracking main)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ secrets.TOOLS_REPO }}
+          ref: main
+          token: ${{ secrets.TOOLS_PAT }}
+          path: tools
+
       - name: Self-dispatch next round
         continue-on-error: true
         env:
@@ -254,76 +240,4 @@ jobs:
           DEADLINE: ${{ inputs.deadline || '1800' }}
           FORCE_TAGS: ${{ inputs.force_tags || '' }}
         run: |
-          python3 - <<'PY'
-          import datetime, json, os, subprocess, sys
-
-          WF = "cn-line.yml"
-          MIN_GAP_MIN = 3        # R2132 单轮约 8.5min；3min 只防同分钟重复派发
-          DAILY_CAP = 200        # R2132 约 7 轮/h；上限只防失控，不限制正常推进
-          fmt = "%Y-%m-%dT%H:%M:%SZ"
-          repo = os.environ["GITHUB_REPOSITORY"]
-          cur = os.environ["GITHUB_RUN_ID"]
-
-          def gh(*args):
-              return subprocess.run(["gh", *args], capture_output=True,
-                                    text=True)
-
-          p = gh("run", "list", "--workflow", WF, "--repo", repo,
-                 "--limit", "50",
-                 "--json", "databaseId,createdAt,event,conclusion")
-          if p.returncode != 0:
-              print("::warning::自派发前置查询失败，跳过: "
-                    + p.stderr.strip()[:200])
-              sys.exit(0)
-          runs = sorted(json.loads(p.stdout), key=lambda r: r["createdAt"])
-          me = next((r for r in runs
-                     if str(r["databaseId"]) == cur), None)
-          if me is None:
-              print("本轮不在 run 列表（分页/延迟），跳过自派发")
-              sys.exit(0)
-          now = datetime.datetime.now(datetime.timezone.utc)
-          prev = [r for r in runs if r["createdAt"] < me["createdAt"]]
-          if prev:
-              prev_run = prev[-1]
-              gap_min = (now - datetime.datetime.strptime(
-                  prev_run["createdAt"], fmt).replace(
-                      tzinfo=datetime.timezone.utc)).total_seconds() / 60
-              if gap_min < MIN_GAP_MIN:
-                  print(f"距上一轮开始 {gap_min:.1f}min < {MIN_GAP_MIN}min，"
-                        "跳过自派发")
-                  sys.exit(0)
-          day_ago = now - datetime.timedelta(hours=24)
-          recent = 0
-          for r in runs:
-              try:
-                  ts = datetime.datetime.strptime(
-                      r["createdAt"], fmt).replace(
-                          tzinfo=datetime.timezone.utc)
-              except ValueError:
-                  continue
-              if ts >= day_ago and r.get("event") == "workflow_dispatch":
-                  recent += 1
-          if recent >= DAILY_CAP:
-              print(f"24h 内已派发 {recent} 次，达到上限 {DAILY_CAP}，跳过")
-              sys.exit(0)
-          passthrough = {
-              "shards": os.environ.get("SHARDS") or "14",
-              "targets": os.environ.get("TARGETS") or "540",
-              "per_source": os.environ.get("PER_SOURCE") or "240",
-              "deadline": os.environ.get("DEADLINE") or "1800",
-              "dispatch_next": "true",
-          }
-          if os.environ.get("FORCE_TAGS"):
-              # R2141：force_tags 是**一次性核对**，不随自派发继承；下一轮
-              # 强制回到正常吞吐，避免抽样轮的小分片/小靶数拖慢整条链。
-              passthrough.update(
-                  shards="14", targets="540", per_source="240")
-          # gh workflow run 的 -f 必须逐对传，不能用 "k=v" 位置参数。
-          d = gh("workflow", "run", WF, "--repo", repo,
-                 *[part for k, v in passthrough.items()
-                   for part in ("-f", f"{k}={v}")])
-          if d.returncode != 0:
-              print("::warning::自派发失败: " + d.stderr.strip()[:200])
-          else:
-              print("已自派发下一轮 CN line evidence")
-          PY
+          python3 tools/scripts/workflow_dispatch.py cn-line
