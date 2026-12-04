@@ -254,7 +254,7 @@ jobs:
           set -euo pipefail
           src="$RUNNER_TEMP/cards"
           work="$RUNNER_TEMP/cards-repo"
-          source_ts="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_ts"])' "$src/index.json")"
+          source_ts="$(python tools/scripts/read_json_field.py --path "$src/index.json" --field source_ts)"
           git init -q -b cards "$work"
           cd "$work"
           git config user.name "github-actions[bot]"
