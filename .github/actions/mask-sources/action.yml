@@ -1,8 +1,9 @@
 name: Mask source identities
 description: >-
-  Mask every real source name and derived opaque id in the rest of this job's
-  public Actions log. Must run right after the private tools checkout and
-  before any private code or test runs.
+  Mask every real source name, every log stem (R2238: G14_MTR-style aliases
+  are identities too) and derived opaque id in the rest of this job's public
+  Actions log. Must run right after the private tools checkout and before any
+  private code or test runs.
 
 runs:
   using: composite

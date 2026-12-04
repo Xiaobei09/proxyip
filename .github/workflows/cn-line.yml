@@ -21,6 +21,10 @@ name: CN line evidence
 # ``concurrency`` 串行化保证不会重叠。24 片矩阵按 ``shards`` 输入裁剪，
 # 默认 14 片；R2236 起每片选 480 靶（旧 360 输入自动升级），
 # 五源轮转各 ~88 靶，让五个高配额源同轮各产 500+ keys。
+#
+# R2238：公开 job 日志只保留 mask 后的 `***`（真名和 G14_MTR 式词干都不
+# 出现）；完整真名日志写入 runner 临时文件，由 publish_log.py 推到私有仓
+# 滚动 `log` 分支。日志是旁路，推送失败不影响 sidecar 提交。
 # R2138 起快源只对 partial 键打
 # **缺失运营商**的探针（缺 1 家=1 探针、缺 2 家=2），单靶成本 3→1–2，
 # 同一匿名配额可覆盖约 3 倍目标；快源并发 4→12 保持单轮墙钟不变。
@@ -146,21 +150,53 @@ jobs:
         with:
           python-version: "3.11"
 
+      # R2238：完整日志同时写入本地文件（真名）；公开 job 日志仍由
+      # mask-sources 把真名和旧词干一起替换成 ***。日志文件随后推到私有仓
+      # log 分支，公开面不再承载任何源标识。
       - name: Refresh line evidence
         id: line
+        env:
+          SHARD: ${{ matrix.shard }}
+          CN_LOG_REAL_NAMES: "1"
         run: |
+          LOG="${RUNNER_TEMP}/cn-line-shard-${SHARD}.log"
+          mkdir -p "$(dirname "${LOG}")"
           FORCE_ARGS=()
           if [ -n "${CN_LINE_FORCE_TAGS:-}" ]; then
             FORCE_ARGS+=(--cn-line-force-tag "${CN_LINE_FORCE_TAGS}")
           fi
+          set +e
           timeout --signal=TERM --kill-after=60s 2100s \
             python tools/scripts/china_check.py \
             --source data/valid/all.txt \
             --cn-line-only \
-            --cn-line-shard "${{ matrix.shard }}/${{ inputs.shards || '14' }}" \
+            --cn-line-shard "${SHARD}/${{ inputs.shards || '14' }}" \
             --cn-line-targets "${CN_LINE_TARGETS}" \
             --cn-line-per-source "${{ inputs.per_source || '240' }}" \
-            "${FORCE_ARGS[@]}"
+            "${FORCE_ARGS[@]}" 2>&1 | tee "${LOG}"
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "line evidence: exit=${rc} log=$(basename "${LOG}")"
+          exit "${rc}"
+
+      # 私有日志不是数据链的硬依赖：推送失败只告警，sidecar 仍照常提交。
+      - name: Publish private line log
+        if: always()
+        continue-on-error: true
+        env:
+          TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
+          TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          LOG="${RUNNER_TEMP}/cn-line-shard-${SHARD}.log"
+          if [ ! -f "${LOG}" ]; then
+            echo "private log: absent; skip"
+            exit 0
+          fi
+          python tools/scripts/publish_log.py \
+            --file "${LOG}" \
+            --dest "cn-line/${GITHUB_RUN_ID}/shard-${SHARD}.log" \
+            --keep 48
 
       - name: Show summary
         if: always()
