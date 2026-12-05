@@ -216,35 +216,9 @@ jobs:
         id: backfill
         env:
           SHARD: ${{ matrix.shard }}
-        run: |
-          extra=()
-          if [ "$DRY_RUN" = "yes" ]; then extra+=(--dry-run); fi
-          # R2029：按源覆盖并发；某源在 160 并发下大量 502，需按波次降速。
-          if [ -n "$WORKERS" ]; then extra+=(--workers "$WORKERS"); fi
-          if [ -n "$DELAY" ]; then extra+=(--delay "$DELAY"); fi
-          # R2030：代理出口配额被 Cloudflare 429 打满时，允许改用 runner
-          # 自己的新鲜出口额度（每 runner 1,000/日）；并可按源放宽 429 熔断。
-          if [ "$FORCED" = "no" ]; then extra+=(--no-forced); fi
-          if [ -n "$MAX_429" ]; then extra+=(--max-429 "$MAX_429"); fi
-          targets=data/valid/all.json
-          if [ "$CN_ONLY" = "yes" ]; then
-            # R2023：只回填 CN 可达键对应的出口行（保留 real_exit）。
-            # china.json 的键与 all.json 的 key 同源（入口 ip:port#CC）。
-            python tools/scripts/rep_queue.py cn-targets \
-              --china data/quality/china.json \
-              --targets data/valid/all.json \
-              --out /tmp/cn_targets.json
-            targets=/tmp/cn_targets.json
-          fi
-          timeout --signal=TERM --kill-after=60s 6300s \
-            python tools/scripts/rep_backfill.py \
-              --source "$SOURCE_NAME" \
-              --targets "$targets" \
-              --shard-index "$SHARD" \
-              --shard-count "$SHARDS" \
-              --limit "$LIMIT" \
-              --ttl "$TTL" \
-              "${extra[@]}"
+        # R2266：参数组装（R2029/R2030 的覆盖项）、R2023 CN 过滤与
+        # 6300s 柔和超时都在私有 helper 内；公开面只保留 shard 输入。
+        run: python tools/scripts/rep_queue.py slice
 
       - name: Show fragment summary
         if: always()
