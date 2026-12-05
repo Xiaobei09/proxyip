@@ -117,9 +117,15 @@ jobs:
       # 同一 job 的 heal 提交修好（b926acd82 把 195.133.39.185 修成 DE←DE）。
       # 在提交前补上标注 ⇒ 每个提交点自洽，下游不必再依赖「下一班注解自愈」。
       # annotate 失败**不拦提交**（数据新鲜优先；残余漂移由下游 heal 链兜底）。
+      # R2249：并发抢占会**取消**正在预筛的 `Validate proxies` 步（实测
+      # run 47466655850：02:00 定时事件延迟到 03:11:52 才触发，
+      # cancel-in-progress 把已跑 45min 的预筛取消）。取消不是 `failure`，
+      # 旧门禁的 `!= 'failure'` 会放行 ⇒ annotate 用上一轮 all.json 重写
+      # 文本、Commit 把 all.txt 从 56392 行回退到 36269 行（meta.ts 仍是
+      # 3h 前）。取消时必须跳过整条提交链；`skipped` 仍放行（R325）。
       - name: Annotate and classify
         id: annotate
-        if: always() && steps.download.outcome != 'failure' && steps.validate.outcome != 'failure'
+        if: always() && steps.download.outcome != 'failure' && steps.download.conclusion != 'cancelled' && steps.validate.outcome != 'failure' && steps.validate.conclusion != 'cancelled'
         run: python tools/scripts/annotate_classify.py
 
       # R594：愈合**之后**才判已发布状态不变式（预愈合步已 defer）。
@@ -135,6 +141,7 @@ jobs:
         # `Download and extract`/`Validate`/`Commit changes` **全 skipped**
         # （最近 6 次红 4 次）⇒ 代理数据已陈旧 4 轮。
         # 下载步是重网络步，按 R254 **刻意不加** always()（只放行提交门）。
-        if: always() && steps.download.outcome != 'failure' && steps.validate.outcome != 'failure'
+        # R2249：cancelled 不是 failure，但绝不能拿上一轮旧数据提交。
+        if: always() && steps.download.outcome != 'failure' && steps.download.conclusion != 'cancelled' && steps.validate.outcome != 'failure' && steps.validate.conclusion != 'cancelled'
         run: |
           bash tools/scripts/commit_data.sh "chore(data): update proxy list ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
