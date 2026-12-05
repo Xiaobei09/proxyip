@@ -105,7 +105,8 @@ jobs:
         # 64 并发 311 键/分；预算到点部分落盘并与上轮产物合并（carried）。
         # R1859：20 端点 ⇒ 并发 160 + 60 分钟预算，避免 9 端点时的 96/2400
         # 配置在 2.2× 探测量下只跑完部分键。
-        run: python tools/scripts/exit_family.py --workers 160 --time-budget 3600
+        # R2271：workers/预算常量在私有 helper 内。
+        run: python tools/scripts/ci/exit_family_workflow.py probe
 
       - name: Download local geo DB (DB-IP Lite)
         # R600（出口 ≥10 源）：本地库是独立于 API 生态的一票。产物放
@@ -124,12 +125,14 @@ jobs:
         # 出口产物；缓存 TTL 7 天 ⇒ 每轮增量覆盖。产物供 annotate/export 的
         # ←CC 与 CM（多国出口形态码，R2162 起替代旧 ⇋）消费。放在 annotate 之前——annotate 读它。
         # 不加 always()：探测步红就不烧这 15 分钟网络配额（R254 同款决策）。
-        # R600：--local-db-dir 接本地库（上一步下载，失败则无本地票）。
+        # R600：本地库目录接上一步下载的 DB（失败则无本地票）。
+        # R2271：路径拼接也在私有 helper 内。
         if: steps.gate.outputs.skip != 'true'
         # R880：600→900s。R868 熔断已实测排除 3 个 429 源，但冷探测仍是
         # 434（≈ 公共地理 API 1.4s 全局限速的理论上限 428），说明瓶颈是
         # 预算时长而非失败请求；900s 预期 ~642 冷 IP，且每分钟速率不变。
-        run: python tools/scripts/exit_geo_multi.py --from-exit-family data/quality/exit_family.json --time-budget 900 --local-db-dir "$RUNNER_TEMP/geoip"
+        # R2271：查询参数与本地库路径在私有 helper 内。
+        run: python tools/scripts/ci/exit_family_workflow.py geo-multi
 
       - name: Annotate and classify
         id: annotate
@@ -147,9 +150,10 @@ jobs:
         run: python tools/scripts/annotate_classify.py
 
       # R594：愈合**之后**判已发布状态不变式（预愈合步已 defer）。
+      # R2271：测试名与 tools 工作目录在私有 helper 内，退出码原样传递。
       - name: Published-state gates
         if: always() && steps.gate.outputs.skip != 'true' && steps.annotate.outcome == 'success'
-        run: cd tools && python -m unittest tests_pipeline.test_annotate.TestExitCountryConvergence -v
+        run: python tools/scripts/ci/exit_family_workflow.py published-state-gates
 
       # R732：本 job 从检出到提交约 25min（探针 20+min），期间 CN 链/质量链可能
       # 已落盘更新的 china.json / reputation.json——若沿用检出时的旧版重算 good，
@@ -171,18 +175,13 @@ jobs:
         if: always() && steps.gate.outputs.skip != 'true'
         run: python tools/scripts/build_good.py
 
-      # 提交前护栏：构建产物必须通过 CN 视图不变式（good/premium 家族不得
-      # 混入海外实测 -XMB/s）。tests 步先于数据改动执行、抓不到改后状态，
-      # 此处对已落盘数据校验，失败即中止不再提交。
+      # R594：愈合**之后**判已发布状态不变式（预愈合步已 defer）。
+      # R2271：测试名与 PYTHONPATH 在私有 helper 内，退出码原样传递。
       - name: Verify CN-view invariant
         id: verify
         # R324：`always()` 只放开**传播**，不弱化护栏——`good` 真失败仍被拦住。
         if: always() && steps.gate.outputs.skip != 'true' && steps.good.outcome == 'success'
-        run: >-
-          python -m unittest
-          tools.tests_pipeline.test_build_good.TestCommittedCnViewInvariant.test_no_plain_overseas_speed_in_good_premium
-        env:
-          PYTHONPATH: "."
+        run: python tools/scripts/ci/exit_family_workflow.py verify-cn-view
 
       # 图表/统计由专职 stats 工作流在 "Exit family check" 完成后统一重建（单一写入者）
 
