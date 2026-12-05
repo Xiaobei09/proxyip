@@ -74,25 +74,13 @@ jobs:
       - name: Mark job start
         run: touch .jobstart
 
+      # R2265：竞态探测与 R324 语义已迁入私有 helper；门禁只按
+      # 「有无更新活跃 run」跳过，绝不因上游失败停链。
       - name: Skip if superseded or no data change
         id: gate
-        run: |
-          # 1. 竞态检查
-          LATEST=$(gh run list --workflow="${{ github.workflow }}" \
-            --json=databaseId,status \
-            --jq '[.[] | select(.status == "in_progress" or .status == "queued")]
-                   | sort_by(.databaseId) | last | .databaseId // empty' 2>/dev/null || echo "")
-          if [ -n "$LATEST" ] && [ "$LATEST" != "${{ github.run_id }}" ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::Superseded by run $LATEST, skipping"
-            exit 0
-          fi
-          # 注：不因触发者(quality-check)失败而跳过——本工作流从仓库
-          # checkout 的自洽数据运行（all.txt 与各 JSON 均为上次成功轮的
-          # 完整快照），上游单次失败不应影响出口 IP 家族分离与标注
-          # （all_ipv4/all_ipv6/-V4/-V6/-DS），否则本次家族观测将缺席。
         env:
           GH_TOKEN: ${{ github.token }}
+        run: python3 tools/scripts/ci/exit_family_workflow.py gate
 
       - name: Set up Python
         if: steps.gate.outputs.skip != 'true'
@@ -120,20 +108,14 @@ jobs:
         run: python tools/scripts/exit_family.py --workers 160 --time-budget 3600
 
       - name: Download local geo DB (DB-IP Lite)
-        # R600（用户「出口 ≥10 源」）：§8.7 结论 2 的本地库路径——离线 CSV、
-        # 零注册零配额、独立于 API 生态的一族。刻意放 $RUNNER_TEMP（**不进
-        # data/**）：commit_data.sh 按 `find data -newer` 收产物，放 data/
-        # 会把 4.5MB 二进制误提交。fail-open：下载失败/当月未发布（回退上月
-        # URL）仅少一票，不判死（与「族数 < 10 只告警」同款）。
+        # R600（出口 ≥10 源）：本地库是独立于 API 生态的一票。产物放
+        # $RUNNER_TEMP（不进 data/，避免 commit_data.sh 误提交二进制）；
+        # 失败/当月未发布回退上月 URL，仅少一票，不判死。
         # 署名：DB-IP Lite © DB-IP.com，CC BY 4.0（运行时下载，不随仓库分发）。
+        # R2265：下载循环与月份回退在私有 helper 内，仍 fail-open。
         if: steps.gate.outputs.skip != 'true'
         continue-on-error: true
-        run: |
-          mkdir -p "$RUNNER_TEMP/geoip"
-          for m in "$(date -u +%Y-%m)" "$(date -u -d 'last month' +%Y-%m)"; do
-            curl -fsSL --retry 2 -o "$RUNNER_TEMP/geoip/dbip-country-lite-$m.csv.gz" \
-              "https://download.db-ip.com/free/dbip-country-lite-$m.csv.gz" && break
-          done
+        run: python tools/scripts/ci/exit_family_workflow.py download-geoip
 
       - name: Exit geo multi-source
         id: exitgeo
@@ -179,18 +161,9 @@ jobs:
       # 自己的 all.txt/exit_* 等保持就地新值）。fetch/文件缺失均 fail-open：
       # 刷新失败退回旧行为，不阻断提交。
       - name: Refresh cross-chain inputs
+        # R2265：fetch/覆盖/回退在私有 helper 内，仍全程 fail-open。
         if: always() && steps.gate.outputs.skip != 'true'
-        run: |
-          git fetch --depth=1 origin main || true
-          for f in data/quality/china.json data/quality/reputation.json; do
-            if git show "origin/main:$f" > "$f.refresh.$$" 2>/dev/null; then
-              mv "$f.refresh.$$" "$f"
-              echo "refreshed: $f"
-            else
-              rm -f "$f.refresh.$$"
-              echo "skip (not on origin/main): $f"
-            fi
-          done
+        run: python tools/scripts/ci/exit_family_workflow.py refresh-cross-chain
 
       - name: Build good lists
         id: good
@@ -214,15 +187,9 @@ jobs:
       # 图表/统计由专职 stats 工作流在 "Exit family check" 完成后统一重建（单一写入者）
 
       - name: Show summary
+        # R2265：输出格式与容错在私有 helper 内。
         if: always() && steps.gate.outputs.skip != 'true'
-        run: |
-          echo "IPv4 exit:"
-          wc -l data/valid/all_ipv4.txt 2>/dev/null || true
-          echo "IPv6 exit:"
-          wc -l data/valid/all_ipv6.txt 2>/dev/null || true
-          echo "Family distribution:"
-          jq -r '[.proxies[].family] | group_by(.) | map({(.[0]): length}) | add // empty' \
-            data/quality/exit_family.json 2>/dev/null || true
+        run: python tools/scripts/ci/exit_family_workflow.py summary
 
       - name: Commit changes
         # R324：`exit.outcome` 由 `== 'success'` 放宽为 `!= 'failure'`——
@@ -231,5 +198,7 @@ jobs:
         # 'failure'`）仍必须拦住提交。`always()` 不会把 job 判绿：早测失败
         # 仍令 job failed（与 eb59f4c 对 china-check 的处理同构）。
         if: always() && steps.gate.outputs.skip != 'true' && steps.exit.outcome != 'failure' && steps.annotate.outcome == 'success' && steps.good.outcome == 'success' && steps.verify.outcome == 'success'
+        # R2265：提交消息格式在私有 helper 内；commit_data.sh 本身保留在
+        # 公开面，作为「本工作流写公开数据」的显式边界（权限锁据此判定）。
         run: |
-          bash tools/scripts/commit_data.sh "chore(data): exit ipv4/ipv6 split + suffix filling ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+          bash tools/scripts/commit_data.sh "$(python tools/scripts/ci/exit_family_workflow.py commit-message)"
