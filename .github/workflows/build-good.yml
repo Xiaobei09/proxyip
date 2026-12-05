@@ -69,24 +69,11 @@ jobs:
 
       - name: Skip if superseded or trigger failed
         id: gate
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_run" ] \
-             && [ "${{ github.event.workflow_run.conclusion }}" != "success" ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::Trigger workflow failed, skipping"
-            exit 0
-          fi
-          LATEST=$(gh run list --workflow="${{ github.workflow }}" \
-            --json=databaseId,status \
-            --jq '[.[] | select(.status == "in_progress" or .status == "queued")]
-                   | sort_by(.databaseId) | last | .databaseId // empty' 2>/dev/null || echo "")
-          if [ -n "$LATEST" ] && [ "$LATEST" != "${{ github.run_id }}" ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::Superseded by run $LATEST, skipping"
-            exit 0
-          fi
+        # R2270：触发者失败 + 更新 active run 的判定与 skip 输出在私有 helper 内。
+        run: python tools/scripts/ci/build_good_workflow.py gate
         env:
           GH_TOKEN: ${{ github.token }}
+          TRIGGER_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
 
       - name: Set up Python
         if: steps.gate.outputs.skip != 'true'
@@ -108,15 +95,12 @@ jobs:
       - name: Verify CN-view invariant
         id: verify
         if: steps.gate.outputs.skip != 'true' && steps.good.outcome == 'success'
-        run: >-
-          python -m unittest
-          tools.tests_pipeline.test_build_good.TestCommittedCnViewInvariant.test_no_plain_overseas_speed_in_good_premium
-        env:
-          PYTHONPATH: "."
+        # R2270：不变式测试名与 PYTHONPATH 在私有 helper 内；退出码原样传递。
+        run: python tools/scripts/ci/build_good_workflow.py verify-cn-view
 
       # 图表/渲染由专职 stats 工作流在 "Build good lists" 完成后统一重建（单一写入者）
 
       - name: Commit changes
         if: steps.gate.outputs.skip != 'true' && steps.good.outcome == 'success' && steps.verify.outcome == 'success'
         run: |
-          bash tools/scripts/commit_data.sh "chore(data): good tiers & variants ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+          bash tools/scripts/commit_data.sh "$(python tools/scripts/ci/build_good_workflow.py commit-message)"
