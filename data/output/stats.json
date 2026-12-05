@@ -1,8 +1,8 @@
 {
-  "ts": "2026-12-05T17:43:50Z",
+  "ts": "2026-12-05T18:39:51Z",
   "updated_at": "2026-12-05T15:49:50Z",
-  "age_s": 6834.861603021622,
-  "updated_ago": "1h 53m ago",
+  "age_s": 10194.9771130085,
+  "updated_ago": "2h 49m ago",
   "stale": false,
   "unique": 746958,
   "total": 750460,
@@ -133,7 +133,7 @@
       "median_ms": 184.0
     }
   },
-  "cn_by_isp_oldest_age_h": 21.8,
+  "cn_by_isp_oldest_age_h": 22.8,
   "cn_isp_pool": 53007,
   "cn_isp_coverage": {
     "电信": 0.6041,
@@ -142,7 +142,7 @@
   },
   "google_region": {
     "ts": "2026-12-05T17:34:14Z",
-    "age_h": 0.2,
+    "age_h": 1.1,
     "fresh": true,
     "pool": 24288,
     "checked": 24288,
@@ -160,32 +160,32 @@
     "run_id": "47536882738"
   },
   "google_real_exit": {
-    "ts": "2026-12-05T10:11:01Z",
-    "age_h": 7.5,
+    "ts": "2026-12-05T17:42:26Z",
+    "age_h": 1.0,
     "fresh": true,
     "pool": 24288,
     "attempted": 24288,
-    "reachable": 642,
+    "reachable": 581,
     "coverage": 1.0,
-    "reachable_ratio": 0.026433,
+    "reachable_ratio": 0.023921,
     "verdicts": {
-      "send_cn": 6,
-      "hk": 21,
-      "clean": 615,
-      "captcha": 1,
+      "send_cn": 11,
+      "hk": 0,
+      "clean": 570,
+      "captcha": 11,
       "blocked_cf": 0,
-      "inconclusive": 1,
-      "unsupported": 23644
+      "inconclusive": 51,
+      "unsupported": 23645
     },
-    "send_cn": 6,
-    "hk": 21,
+    "send_cn": 11,
+    "hk": 0,
     "by_exit_cc": {
       "AE": {
         "clean": 2,
         "unsupported": 25
       },
       "AL": {
-        "unsupported": 51
+        "unsupported": 16
       },
       "AM": {
         "clean": 2,
@@ -200,7 +200,8 @@
         "unsupported": 58
       },
       "AU": {
-        "clean": 6,
+        "clean": 4,
+        "captcha": 2,
         "unsupported": 68
       },
       "AZ": {
@@ -244,10 +245,10 @@
         "unsupported": 4
       },
       "CN": {
-        "unsupported": 29
+        "unsupported": 30
       },
       "CO": {
-        "clean": 1,
+        "captcha": 1,
         "unsupported": 2
       },
       "CY": {
@@ -258,8 +259,9 @@
         "unsupported": 99
       },
       "DE": {
-        "clean": 84,
-        "unsupported": 3314
+        "clean": 81,
+        "inconclusive": 6,
+        "unsupported": 3315
       },
       "DK": {
         "unsupported": 31
@@ -277,16 +279,16 @@
         "unsupported": 2
       },
       "ES": {
-        "clean": 13,
+        "clean": 10,
+        "inconclusive": 3,
         "unsupported": 57
       },
       "FI": {
-        "clean": 24,
-        "unsupported": 1186
+        "clean": 25,
+        "unsupported": 1185
       },
       "FR": {
-        "hk": 1,
-        "clean": 7,
+        "clean": 8,
         "unsupported": 373
       },
       "GB": {
@@ -301,9 +303,10 @@
         "unsupported": 8
       },
       "HK": {
-        "hk": 17,
-        "clean": 3,
-        "unsupported": 278
+        "send_cn": 1,
+        "clean": 17,
+        "captcha": 3,
+        "unsupported": 277
       },
       "HN": {
         "clean": 1
@@ -342,22 +345,22 @@
         "unsupported": 54
       },
       "JP": {
-        "hk": 1,
-        "clean": 11,
+        "clean": 12,
         "unsupported": 554
       },
       "KG": {
         "unsupported": 15
       },
       "KR": {
-        "clean": 3,
+        "clean": 2,
         "unsupported": 142
       },
       "KW": {
-        "unsupported": 1
+        "clean": 1
       },
       "KZ": {
-        "clean": 5,
+        "clean": 3,
+        "captcha": 1,
         "unsupported": 373
       },
       "LT": {
@@ -365,16 +368,18 @@
         "unsupported": 105
       },
       "LV": {
-        "hk": 2,
-        "clean": 3,
+        "clean": 5,
         "unsupported": 324
       },
       "MA": {
-        "clean": 1
+        "inconclusive": 1
       },
       "MD": {
         "clean": 1,
         "unsupported": 14
+      },
+      "MK": {
+        "clean": 1
       },
       "MO": {
         "inconclusive": 1,
@@ -385,8 +390,8 @@
         "unsupported": 6
       },
       "MY": {
-        "clean": 2,
-        "unsupported": 29
+        "clean": 3,
+        "unsupported": 28
       },
       "NA": {
         "unsupported": 1
@@ -395,9 +400,10 @@
         "unsupported": 1
       },
       "NL": {
-        "clean": 80,
-        "captcha": 1,
-        "unsupported": 2818
+        "clean": 39,
+        "captcha": 2,
+        "inconclusive": 37,
+        "unsupported": 2817
       },
       "NO": {
         "clean": 1,
@@ -418,7 +424,8 @@
         "unsupported": 5
       },
       "PL": {
-        "clean": 4,
+        "clean": 3,
+        "inconclusive": 1,
         "unsupported": 247
       },
       "PT": {
@@ -437,8 +444,8 @@
         "unsupported": 23
       },
       "RU": {
-        "clean": 12,
-        "unsupported": 300
+        "clean": 10,
+        "unsupported": 302
       },
       "SA": {
         "unsupported": 1
@@ -448,12 +455,12 @@
         "unsupported": 210
       },
       "SG": {
-        "send_cn": 1,
-        "clean": 24,
+        "send_cn": 3,
+        "clean": 23,
         "unsupported": 632
       },
       "SI": {
-        "clean": 5
+        "clean": 4
       },
       "SK": {
         "unsupported": 7
@@ -469,8 +476,8 @@
         "unsupported": 2
       },
       "TR": {
-        "clean": 6,
-        "unsupported": 73
+        "clean": 5,
+        "unsupported": 74
       },
       "TW": {
         "clean": 4,
@@ -480,9 +487,11 @@
         "unsupported": 3
       },
       "US": {
-        "send_cn": 5,
-        "clean": 92,
-        "unsupported": 10741
+        "send_cn": 7,
+        "clean": 86,
+        "captcha": 1,
+        "inconclusive": 2,
+        "unsupported": 10777
       },
       "UZ": {
         "unsupported": 5
@@ -496,10 +505,10 @@
         "unsupported": 6
       },
       "ZW": {
-        "clean": 1
+        "captcha": 1
       }
     },
-    "run_id": "47506238314"
+    "run_id": "47540038432"
   },
   "exit_multi_ip": 3902,
   "exit_multi_region": 929,
