@@ -22,7 +22,11 @@ jobs:
     # R1992：候选池从 5.2 万增到约 8 万（清洗 + 补充清单四文件），
     # 校验预算提到 6000s 后整轮约 100–110 分钟；120 分钟上限太贴边，
     # 提到 150 以免校验成功却在提交前被 job 超时截断。
-    timeout-minutes: 150
+    # R2247：2026-12-05 run 47414054775 仍因 TCP 预筛不受预算约束而
+    # 逼近 150 分钟上限被取消（预筛 45–78 分钟 + 主循环 100 分钟）。
+    # 现预筛由 --prefilter-budget 4500 兜底，最坏路径 ≈ 75 + 100 + 提交
+    # ≈ 180 分钟，故 job 上限提到 210 留余量。
+    timeout-minutes: 210
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -82,7 +86,10 @@ jobs:
         # alive/verified 与 per-source 计数，若漂移即回退 30。
         # R1992：池规模约 8 万，旧 3600s/60 workers 只能覆盖 ~3.7 万实探；
         # 提到 6000s/90 workers，覆盖清洗后旧池 + 约 2.8 万新增候选键。
-        run: python tools/scripts/validate_proxies.py --time-budget 6000 --speed-workers 90
+        # R2247：预筛（上一轮未存活条目的 2s TCP 预连通）单独设 4500s 墙钟
+        # 上限；到点后未探测的候选并入全检而不是判死，避免预筛把整步拖过
+        # job 上限。预筛耗时/命中量落 meta.json 便于容量评估。
+        run: python tools/scripts/validate_proxies.py --time-budget 6000 --prefilter-budget 4500 --speed-workers 90
 
       - name: Show stats
         run: |
