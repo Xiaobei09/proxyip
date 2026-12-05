@@ -71,7 +71,8 @@ jobs:
 
       - name: Download and extract
         id: download
-        run: python tools/scripts/download_proxies.py --pool-cache-country-floor 10 --cn-exit-topup 32
+        # R2269：池缓存下限与 CN 出口补点预算在私有 helper 内。
+        run: python tools/scripts/ci/update_workflow.py download
 
       - name: Validate proxies
         id: validate
@@ -89,24 +90,13 @@ jobs:
         # R2247：预筛（上一轮未存活条目的 2s TCP 预连通）单独设 4500s 墙钟
         # 上限；到点后未探测的候选并入全检而不是判死，避免预筛把整步拖过
         # job 上限。预筛耗时/命中量落 meta.json 便于容量评估。
-        run: python tools/scripts/validate_proxies.py --time-budget 6000 --prefilter-budget 4500 --speed-workers 90
+        # R2269：探测/预筛/测速预算在私有 helper 内；EXTERNAL_CHECK_URL
+        # 仍是仓库变量开关，按步骤 env 继承。
+        run: python tools/scripts/ci/update_workflow.py validate
 
       - name: Show stats
-        run: |
-          echo "Files extracted:"
-          find data/raw -name '*.txt' | wc -l
-          echo "Country files:"
-          find data/download/countries -name '*.txt' | wc -l
-          echo "Port files:"
-          find data/download/ports -name '*.txt' | wc -l
-          echo "Unique IPs:"
-          wc -l data/download/all.txt
-          echo "Alive proxies:"
-          wc -l data/valid/all.txt
-          echo "History records:"
-          wc -l data/quality/history.jsonl
-          echo "Diff archives:"
-          ls data/diff/*.json 2>/dev/null | wc -l
+        # R2269：七个计数器在私有 helper 内（恒 fail-open）。
+        run: python tools/scripts/ci/update_workflow.py summary
 
       # R594：**本链是 →出口 标注漂移的制造点**。`Download and extract` 会重写
       # ``data/quality/upstream_meta.json``（地理图）与 ``data/valid/*``，却从不
@@ -131,7 +121,8 @@ jobs:
       # R594：愈合**之后**才判已发布状态不变式（预愈合步已 defer）。
       - name: Published-state gates
         if: always() && steps.annotate.outcome == 'success'
-        run: cd tools && python -m unittest tests_pipeline.test_annotate.TestExitCountryConvergence -v
+        # R2269：门禁测试名与 tools 工作目录在私有 helper 内。
+        run: python tools/scripts/ci/update_workflow.py published-state-gates
 
       - name: Commit changes
         # R325：🔴 **数据管道停摆的根因**。`Download and extract` 与
@@ -148,4 +139,4 @@ jobs:
         env:
           COMMIT_DATA_ALL_TXT_WRITER: update-proxies
         run: |
-          bash tools/scripts/commit_data.sh "chore(data): update proxy list ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+          bash tools/scripts/commit_data.sh "$(python tools/scripts/ci/update_workflow.py commit-message)"
