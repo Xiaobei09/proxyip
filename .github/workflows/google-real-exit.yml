@@ -1,18 +1,35 @@
 name: Google real exit scan
 
-# R2256：真实出口 Google 送中全量扫描（24h 覆盖所有 CN 可达键）。
+# R2256 / R2xxx：真实出口 Google 送中全量扫描（24h 数据过期，全池尝试）。
 #
 # 与 ``google-region.yml`` 的 CF 边缘层分开：边缘层测「经该条目到 CF 边缘
 # 后 Worker 出口看到的 Google 区域」；本链对池条目**直连** TLS，SNI 仍是
-# ``www.google.com``，测「该条目自己把 Google 流量送出去时 Google 看到哪个
+# Google 主机名，测「该条目自己把 Google 流量送出去时 Google 看到哪个
 # 区域」。两层结果分别落在 ``quality/google.region.json`` 与
 # ``quality/google.real_exit.json``，不得互相冒充。
 #
-# 池里绝大多数是 CF-only ProxyIP：CM check 用 Cloudflare 目标能过，换成
-# Google SNI 会被 TLS 拒绝。因此覆盖率是**尝试覆盖率**
-# ``attempted / pool``（每个键都试过一次直连，失败也计入 attempted），
-# ``reachable`` 只统计 ``send_cn``/``hk``/``clean``（Google 真响应），正常约
-# 2–5%（随池组成/Google 策略波动），是能力上限而不是缺口。
+# 准确性重写（2026-12-05，依据 ``songsong_probe`` 实测口径）：
+#   * 只有 ``Location`` / 最终 URL 里的 ``.com.hk``、``/sorry``、
+#     ``google.cn`` 算地区信号；正文里的 ``.com.hk`` 链接、同意页
+#     ``gl=HK`` 只作证据，不再单独判 HK（旧实现的主要假阳性）。
+#   * CLEAN 需要首页 200 + ``gl=US`` 搜索最终 200 双证据；只看首页 200
+#     不够。
+#   * ``gl=HK`` 请求只作对照，绝不参与判定。
+#   * 同一条直连出口实测出口 IP / 国家 / colo（``api.ipify.org`` /
+#     ``www.cloudflare.com/cdn-cgi/trace`` / ``ip-api.com``），入口标签
+#     不再冒充出口。
+#   * generic / v4 / v6 三族分别判定，任一族的阳性不被其它族干净降级。
+#
+# 数据过期：消费端阳性标记 TTL = 24h（``scripts/common.py``）。本链每 6h
+# 检查一次，sidecar 年龄 >20h 即触发重扫，给一轮运行留出余量，确保在 24h
+# 过期前刷新；刷新失败时旧阳性会在 24h 后自然过期，绝不再把两天前的阳性
+# 当作当下事实。
+#
+# 全池：plan 始终从 ``data/valid/all_cn.txt`` 取全池（默认 ``limit=0``）；
+# 每个键先做一次首页预筛，TLS 不通记 ``unsupported``，可达条目才做多端点
+# 深测。覆盖率仍是**尝试覆盖率** ``attempted / pool``（失败也计入
+# attempted），``reachable`` 只统计 ``send_cn``/``hk``/``clean``（Google 真
+# 响应），正常约 2–5%，是能力上限而不是缺口。
 #
 # 数据面：公开仓禁止 artifact（R2190）。每片只把**小体积分片摘要**写进私有
 # data 分支 ``quality/google.real_exit.shard-NN.json``；原始 JSONL 留在 runner
