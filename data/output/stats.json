@@ -1,8 +1,8 @@
 {
-  "ts": "2026-12-05T06:58:39Z",
+  "ts": "2026-12-05T08:55:35Z",
   "updated_at": "2026-12-05T03:24:44Z",
-  "age_s": 12831.982321977615,
-  "updated_ago": "3h 33m ago",
+  "age_s": 19846.313200950623,
+  "updated_ago": "5h 30m ago",
   "stale": true,
   "unique": 750892,
   "total": 754426,
@@ -99,12 +99,12 @@
     "unknown": 4004
   },
   "family": {
-    "ipv4": 19703,
-    "ipv6": 15903,
-    "dual": 462,
-    "unknown": 201
+    "ipv4": 19679,
+    "ipv6": 15894,
+    "dual": 467,
+    "unknown": 229
   },
-  "dual_stack": 462,
+  "dual_stack": 467,
   "country_mismatch": 5304,
   "history_records": 572,
   "alive_history_records": 703,
@@ -121,8 +121,8 @@
       "median_ms": 195.1
     },
     "移动": {
-      "sampled": 20643,
-      "reachable": 15252,
+      "sampled": 20642,
+      "reachable": 15251,
       "min_ms": 11.1,
       "median_ms": 200.0
     },
@@ -133,32 +133,51 @@
       "median_ms": 198.7
     }
   },
-  "cn_by_isp_oldest_age_h": 18.7,
+  "cn_by_isp_oldest_age_h": 20.7,
   "cn_isp_pool": 36269,
   "cn_isp_coverage": {
     "电信": 0.6141,
-    "移动": 0.5692,
+    "移动": 0.5691,
     "联通": 0.5659
   },
-  "exit_multi_ip": 3863,
-  "exit_multi_region": 922,
-  "exit_shared": 17195,
-  "exit_geo_ips": 21722,
-  "exit_geo_multi_region": 6023,
+  "google_region": {
+    "ts": "2026-12-04T18:34:25Z",
+    "age_h": 14.4,
+    "fresh": true,
+    "pool": 43425,
+    "checked": 43425,
+    "coverage": 1.0,
+    "verdicts": {
+      "clean": 41118,
+      "hk": 412,
+      "send_cn": 0,
+      "captcha": 1334,
+      "dead": 560,
+      "unknown": 1
+    },
+    "send_cn": 0,
+    "hk": 412,
+    "run_id": "47366844466"
+  },
+  "exit_multi_ip": 3878,
+  "exit_multi_region": 921,
+  "exit_shared": 17118,
+  "exit_geo_ips": 22326,
+  "exit_geo_multi_region": 6137,
   "exit_geo_families": 10,
   "exit_geo_families_active": 10,
   "exit_shapes": {
-    "SS": 9602,
-    "SD": 17633,
-    "CD": 4061,
-    "CP": 131,
-    "CM": 186
+    "SS": 9582,
+    "SD": 17622,
+    "CD": 4052,
+    "CP": 133,
+    "CM": 187
   },
-  "exit_tagged": 36097,
-  "exit_untagged": 172,
-  "exit_untagged_ratio": 0.0047,
-  "exit_marked_multi_region": 186,
-  "exit_marked_multi_exit": 22038,
-  "exit_multi_ip_published": 22038,
-  "exit_multi_region_published": 186
+  "exit_tagged": 36257,
+  "exit_untagged": 12,
+  "exit_untagged_ratio": 0.0003,
+  "exit_marked_multi_region": 187,
+  "exit_marked_multi_exit": 22021,
+  "exit_multi_ip_published": 22021,
+  "exit_multi_region_published": 187
 }
