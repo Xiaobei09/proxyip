@@ -142,6 +142,10 @@ jobs:
         # （最近 6 次红 4 次）⇒ 代理数据已陈旧 4 轮。
         # 下载步是重网络步，按 R254 **刻意不加** always()（只放行提交门）。
         # R2249：cancelled 不是 failure，但绝不能拿上一轮旧数据提交。
+        # R2251：update 是 all.txt 的唯一权威写入者；其它长任务在提交前
+        # 若发现 origin/main 的 all.txt 已推进，会放弃自己的旧快照提交。
         if: always() && steps.download.outcome != 'failure' && steps.download.conclusion != 'cancelled' && steps.validate.outcome != 'failure' && steps.validate.conclusion != 'cancelled'
+        env:
+          COMMIT_DATA_ALL_TXT_WRITER: update-proxies
         run: |
           bash tools/scripts/commit_data.sh "chore(data): update proxy list ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
