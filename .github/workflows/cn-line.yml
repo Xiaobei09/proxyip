@@ -24,7 +24,7 @@ name: CN line evidence
 # 同轮各产 500+ keys。
 #
 # R2238：公开 job 日志只保留 mask 后的 `***`（真名和旧词干都不出现）；
-# 完整真名日志写入 runner 临时文件，由 publish_log.py 推到私有仓
+# 完整真名日志写入 runner 临时文件，由私有 helper 推到私有仓
 # 滚动 `log` 分支。日志是旁路，推送失败不影响 sidecar 提交。
 # R2138 起快源只对 partial 键打
 # **缺失运营商**的探针（缺 1 家=1 探针、缺 2 家=2），单靶成本 3→1–2，
@@ -115,11 +115,6 @@ jobs:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     env:
       PROXYIP_REQUIRE_BUNDLE: "1"
-      # R2239：旧自派发轮仍带 targets=360/480；统一升级到 540，新派发轮
-      # 直接传 540。其它显式值（如调试用 120）保留。
-      CN_LINE_TARGETS: ${{ (inputs.targets == '360' || inputs.targets == '480') && '540' || inputs.targets || '540' }}
-      CN_LINE_DEADLINE_SECONDS: ${{ inputs.deadline || '1800' }}
-      CN_LINE_FORCE_TAGS: ${{ inputs.force_tags || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -146,34 +141,21 @@ jobs:
         with:
           python-version: "3.11"
 
-      # R2238：完整日志同时写入本地文件（真名）；公开 job 日志仍由
-      # mask-sources 把真名和旧词干一起替换成 ***。日志文件随后推到私有仓
-      # log 分支，公开面不再承载任何源标识。
+      # R2261：命令、超时包装、日志落点与提交错峰都在私有 helper。
+      # R2238：完整日志写入本地文件（真名）；公开 job 日志仍由
+      # mask-sources 把真名和旧词干一起替换成 ***。
       - name: Refresh line evidence
         id: line
         env:
           SHARD: ${{ matrix.shard }}
-          CN_LOG_REAL_NAMES: "1"
-        run: |
-          LOG="${RUNNER_TEMP}/cn-line-shard-${SHARD}.log"
-          mkdir -p "$(dirname "${LOG}")"
-          FORCE_ARGS=()
-          if [ -n "${CN_LINE_FORCE_TAGS:-}" ]; then
-            FORCE_ARGS+=(--cn-line-force-tag "${CN_LINE_FORCE_TAGS}")
-          fi
-          set +e
-          timeout --signal=TERM --kill-after=60s 2100s \
-            python tools/scripts/china_check.py \
-            --source data/valid/all.txt \
-            --cn-line-only \
-            --cn-line-shard "${SHARD}/${{ inputs.shards || '14' }}" \
-            --cn-line-targets "${CN_LINE_TARGETS}" \
-            --cn-line-per-source "${{ inputs.per_source || '240' }}" \
-            "${FORCE_ARGS[@]}" 2>&1 | tee "${LOG}"
-          rc=${PIPESTATUS[0]}
-          set -e
-          echo "line evidence: exit=${rc} log=$(basename "${LOG}")"
-          exit "${rc}"
+          SHARDS: ${{ inputs.shards || '14' }}
+          TARGETS: ${{ inputs.targets || '540' }}
+          PER_SOURCE: ${{ inputs.per_source || '240' }}
+          DEADLINE: ${{ inputs.deadline || '1800' }}
+          FORCE_TAGS: ${{ inputs.force_tags || '' }}
+        run: >-
+          python tools/scripts/ci/cn_line_workflow.py refresh
+          --shard "$SHARD"
 
       # 私有日志不是数据链的硬依赖：推送失败只告警，sidecar 仍照常提交。
       - name: Publish private line log
@@ -183,23 +165,17 @@ jobs:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
           SHARD: ${{ matrix.shard }}
-        run: |
-          LOG="${RUNNER_TEMP}/cn-line-shard-${SHARD}.log"
-          if [ ! -f "${LOG}" ]; then
-            echo "private log: absent; skip"
-            exit 0
-          fi
-          python tools/scripts/publish_log.py \
-            --file "${LOG}" \
-            --dest "cn-line/${GITHUB_RUN_ID}/shard-${SHARD}.log" \
-            --keep 48
+        run: >-
+          python tools/scripts/ci/cn_line_workflow.py publish-log
+          --shard "$SHARD"
 
       - name: Show summary
         if: always()
         env:
           SHARD: ${{ matrix.shard }}
-        run: |
-          python3 tools/scripts/sidecar_stats.py --kind lines --path "data/quality/china.lines.${SHARD}.json"
+        run: >-
+          python tools/scripts/ci/cn_line_workflow.py summary
+          --shard "$SHARD"
       # 只推本分片的 sidecar；workspace_data.sh 只重放本 job 改过的路径。
       # ``always()``：脚本按源增量落盘，硬超时打断时已完成源的证据也要保留。
       - name: Commit line sidecar
@@ -208,12 +184,9 @@ jobs:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
           SHARD: ${{ matrix.shard }}
-        run: |
-          # 24 片会在同一分钟内提交同一快照分支；按分片错开几秒，
-          # 降低 force-with-lease 冲突概率（脚本本身仍有 5 次重试）。
-          sleep $((SHARD * 2))
-          bash tools/scripts/workspace_data.sh commit \
-            "chore(data): refresh CN line evidence shard $SHARD ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+        run: >-
+          python tools/scripts/ci/cn_line_workflow.py commit
+          --shard "$SHARD"
 
   dispatch:
     name: Dispatch next round
