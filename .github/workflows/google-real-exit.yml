@@ -12,7 +12,7 @@ name: Google real exit scan
 # Google SNI 会被 TLS 拒绝。因此覆盖率是**尝试覆盖率**
 # ``attempted / pool``（每个键都试过一次直连，失败也计入 attempted），
 # ``reachable`` 只统计 ``send_cn``/``hk``/``clean``（Google 真响应），正常约
-# 4–5%，是能力上限而不是缺口。
+# 2–5%（随池组成/Google 策略波动），是能力上限而不是缺口。
 #
 # 数据面：公开仓禁止 artifact（R2190）。每片只把**小体积分片摘要**写进私有
 # data 分支 ``quality/google.real_exit.shard-NN.json``；原始 JSONL 留在 runner
