@@ -1,0 +1,317 @@
+name: Google real exit scan
+
+# R2256：真实出口 Google 送中全量扫描（24h 覆盖所有 CN 可达键）。
+#
+# 与 ``google-region.yml`` 的 CF 边缘层分开：边缘层测「经该条目到 CF 边缘
+# 后 Worker 出口看到的 Google 区域」；本链对池条目**直连** TLS，SNI 仍是
+# ``www.google.com``，测「该条目自己把 Google 流量送出去时 Google 看到哪个
+# 区域」。两层结果分别落在 ``quality/google.region.json`` 与
+# ``quality/google.real_exit.json``，不得互相冒充。
+#
+# 池里绝大多数是 CF-only ProxyIP：CM check 用 Cloudflare 目标能过，换成
+# Google SNI 会被 TLS 拒绝。因此覆盖率是**尝试覆盖率**
+# ``attempted / pool``（每个键都试过一次直连，失败也计入 attempted），
+# ``reachable`` 只统计 ``send_cn``/``hk``/``clean``（Google 真响应），正常约
+# 4–5%，是能力上限而不是缺口。
+#
+# 数据面：公开仓禁止 artifact（R2190）。每片只把**小体积分片摘要**写进私有
+# data 分支 ``quality/google.real_exit.shard-NN.json``；原始 JSONL 留在 runner
+# 临时目录，不提交。publish job 只采信带本轮 ``GITHUB_RUN_ID`` 且 keys digest
+# 匹配的摘要，旧摘要/池变化不会冒充本轮覆盖。
+#
+# 调度：每 6h 检查一次，上次成功 sidecar 覆盖 100% 且年龄 <20h 就跳过；
+# 失败轮会在下一个 6h 槽位自动重试。正常约 24h 一轮，不搞自派发链。
+#
+# 并发：默认 20 片 × 4 worker = 80 个并发键；单请求 6s、每片软截止 90min，
+# 超时保留已完成摘要，覆盖率门禁判红，下一槽位重试。
+
+on:
+  workflow_dispatch:
+    inputs:
+      shards:
+        description: "Number of shards (1-24; 20 fits the account's 20-job slot budget)"
+        required: false
+        default: "20"
+      workers:
+        description: "Concurrent keys per shard"
+        required: false
+        default: "4"
+      limit:
+        description: "Per-shard key limit (0=full pool; use small value for smoke test)"
+        required: false
+        default: "0"
+      request_timeout:
+        description: "Per-request timeout seconds"
+        required: false
+        default: "6"
+      probe_timeout:
+        description: "Per-shard soft deadline seconds (partial results kept)"
+        required: false
+        default: "5400"
+      force:
+        description: "Ignore the 20h freshness gate (true/false)"
+        required: false
+        default: "true"
+      require_coverage:
+        description: "Fail the run when coverage <100% (true/false; false for smoke tests)"
+        required: false
+        default: "true"
+  schedule:
+    - cron: "47 */6 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: google-real-exit
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan shards / freshness
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      run: ${{ steps.due.outputs.run }}
+      count: ${{ steps.gen.outputs.count }}
+      shards: ${{ steps.gen.outputs.shards }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Checkout build helpers (tracking main)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ secrets.TOOLS_REPO }}
+          ref: main
+          token: ${{ secrets.TOOLS_PAT }}
+          path: tools
+
+      - name: Mask source identities
+        uses: ./.github/actions/mask-sources
+
+      - name: Mount working data
+        env:
+          TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
+          TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
+        run: bash tools/scripts/workspace_data.sh checkout
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Decide whether a full scan is due
+        id: due
+        env:
+          FORCE: ${{ inputs.force || 'false' }}
+        run: |
+          ARGS=()
+          if [ "${FORCE}" = "true" ]; then
+            ARGS+=(--force)
+          fi
+          python tools/scripts/google_real_exit_scan.py due \
+            --file data/quality/google.real_exit.json \
+            --max-age-hours 20 \
+            --min-coverage 1.0 \
+            --github-output "${GITHUB_OUTPUT}" \
+            "${ARGS[@]}"
+
+      - name: Generate shard matrix
+        id: gen
+        env:
+          COUNT: ${{ inputs.shards || '20' }}
+        run: |
+          python3 tools/scripts/workflow_plan.py --default 20 --write-count
+  probe:
+    name: Google real exit shard ${{ matrix.shard }}
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    # 软截止 90min；job 120min 给摘要/提交留余量。
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    env:
+      SHARDS: ${{ needs.plan.outputs.count }}
+      WORKERS: ${{ inputs.workers || '4' }}
+      LIMIT: ${{ inputs.limit || '0' }}
+      REQUEST_TIMEOUT: ${{ inputs.request_timeout || '6' }}
+      PROBE_TIMEOUT: ${{ inputs.probe_timeout || '5400' }}
+      RUN_ID: ${{ github.run_id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Checkout build helpers (tracking main)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ secrets.TOOLS_REPO }}
+          ref: main
+          token: ${{ secrets.TOOLS_PAT }}
+          path: tools
+
+      - name: Mask source identities
+        uses: ./.github/actions/mask-sources
+
+      - name: Mount working data
+        env:
+          TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
+          TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
+        run: bash tools/scripts/workspace_data.sh checkout
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Plan shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          python tools/scripts/google_real_exit_scan.py plan \
+            --pool data/valid/all_cn.txt \
+            --shard "${SHARD}" \
+            --shards "${SHARDS}" \
+            --limit "${LIMIT}" \
+            --out "${RUNNER_TEMP}/keys.txt"
+
+      - name: Probe shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          JSONL="${RUNNER_TEMP}/google-real-exit.${GITHUB_RUN_ID}.${SHARD}.jsonl"
+          : > "${JSONL}"
+          set +e
+          timeout --signal=TERM --kill-after=30s "${PROBE_TIMEOUT}s" \
+            python tools/scripts/google_real_exit_probe.py \
+              --input "${RUNNER_TEMP}/keys.txt" \
+              --json \
+              --workers "${WORKERS}" \
+              --timeout "${REQUEST_TIMEOUT}" \
+              > "${JSONL}"
+          rc=$?
+          set -e
+          echo "probe shard=${SHARD} rc=${rc} lines=$(wc -l < "${JSONL}")"
+          if [ "${rc}" -eq 124 ] || [ "${rc}" -eq 137 ] || [ "${rc}" -eq 143 ]; then
+            echo "::warning::shard ${SHARD} hit ${PROBE_TIMEOUT}s; partial results kept"
+            exit 0
+          fi
+          exit "${rc}"
+
+      - name: Summarize shard
+        if: always()
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          JSONL="${RUNNER_TEMP}/google-real-exit.${GITHUB_RUN_ID}.${SHARD}.jsonl"
+          if [ ! -f "${JSONL}" ]; then
+            : > "${JSONL}"
+          fi
+          PAD="$(printf '%02d' "${SHARD}")"
+          python tools/scripts/google_real_exit_scan.py merge \
+            --pool "${RUNNER_TEMP}/keys.txt" \
+            --results-dir "${JSONL}" \
+            --shards "${SHARDS}" \
+            --shard "${SHARD}" \
+            --run-id "${RUN_ID}" \
+            --exit-cc-file data/quality/cmli.json \
+            --entry-cc-file data/valid/all_cn.txt \
+            --out "data/quality/google.real_exit.shard-${PAD}.json"
+
+      # 只推本分片的摘要；workspace_data.sh 只重放本 job 改过的路径。
+      # 分片错开几秒，降低同一快照分支的 force-with-lease 冲突。
+      - name: Commit shard summary
+        if: always()
+        env:
+          TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
+          TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          sleep $((SHARD * 2))
+          bash tools/scripts/workspace_data.sh commit \
+            "chore(data): google real exit shard ${SHARD} (${GITHUB_RUN_ID})"
+
+  publish:
+    name: Merge and gate
+    needs: [plan, probe]
+    if: always() && needs.plan.outputs.run == 'true' && needs.probe.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SHARDS: ${{ needs.plan.outputs.count }}
+      LIMIT: ${{ inputs.limit || '0' }}
+      RUN_ID: ${{ github.run_id }}
+      REQUIRE_COVERAGE: ${{ inputs.require_coverage || 'true' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Checkout build helpers (tracking main)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ secrets.TOOLS_REPO }}
+          ref: main
+          token: ${{ secrets.TOOLS_PAT }}
+          path: tools
+
+      - name: Mask source identities
+        uses: ./.github/actions/mask-sources
+
+      - name: Mount working data
+        env:
+          TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
+          TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
+        run: bash tools/scripts/workspace_data.sh checkout
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Merge shard summaries
+        run: |
+          ARGS=()
+          if [ "${LIMIT}" != "0" ]; then
+            # 冒烟只测每片前 N 键，分片摘要的 digest 不是全量片；跳过
+            # digest 校验（run_id 仍强制），覆盖率会低，由 require_coverage 控制。
+            ARGS+=(--no-digest)
+          fi
+          python tools/scripts/google_real_exit_scan.py merge-shards \
+            --pool data/valid/all_cn.txt \
+            --summaries-dir data/quality \
+            --shards "${SHARDS}" \
+            --run-id "${RUN_ID}" \
+            "${ARGS[@]}" \
+            --out data/quality/google.real_exit.json
+
+      - name: Write step summary
+        if: always()
+        run: |
+          python3 tools/scripts/google_real_exit_summary.py
+      # 先提交再判门禁：覆盖率不足时 partial 数据也要落到私有分支，
+      # 下一槽位才能看到缺片并重试。
+      - name: Commit full sidecar
+        if: always()
+        env:
+          TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
+          TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
+        run: |
+          bash tools/scripts/workspace_data.sh commit \
+            "chore(data): refresh Google real exit full scan (${GITHUB_RUN_ID})"
+
+      - name: Coverage gate
+        if: env.REQUIRE_COVERAGE == 'true'
+        run: |
+          python tools/scripts/google_real_exit_scan.py gate \
+            --file data/quality/google.real_exit.json \
+            --min-coverage 1.0 \
+            --run-id "${RUN_ID}"
