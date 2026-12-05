@@ -120,6 +120,13 @@ env:
   # verdict 兜底沿用（池仍 21,877，MIN_CN_POOL=10000 硬约束不受影响），
   # 而兜底键 ``streak`` 被强制归 0、不虚报连续可达。
   # **最坏情况为零损失**：若仍撞线则回退照旧接管，行为与改动前完全一致。
+  # ★R2257：分片数 3→6。池已涨到 ~44k，其中 18h 缓存可复用 ~15k，
+  #   待实测候选 ~29k；旧 3 片 × 6,500 = 19.5k 每轮只能覆盖 2/3，尾部
+  #   ~10k 跨轮饿死（success run 47479388424：3 片实测 19,261、
+  #   unchecked=3,998、incomplete_carriers=23）。6 片 × 6,500 = 39k
+  #   ≥ 29k ⇒ **每轮覆盖全部待测候选**；每片实际 ~5k（< 旧 6,500），
+  #   墙钟不增，硬超时余量反而更大。缓存键仍按 18h 复用，故全池读数
+  #   周期 ≤ 一轮（~3.5h），远小于 24h 新鲜窗。
   CN_PRIMARY_LIMIT: 6500
   # R1975：发布步的补测上限。分片 sidecar 已覆盖全池时只补测
   # 少量高优先级键；无 sidecar 时回退到 CN_PRIMARY_LIMIT 全量。
@@ -128,12 +135,15 @@ env:
   # 轮内更新 data/valid/all.txt。实测 run 44917531183：分片 15:08 看到
   # 29,010 键，发布 17:54 看到 28,882 键（轮内新增 1,255、删除 1,383）；
   # 新增键不在任何分片取样池里，300 条补测只覆盖 194 条 ⇒ unchecked=753。
-  # 发布轮在正常轮换之外再补测「池内无条目或有效点为 0」的键，上限 2,000；
+  # 发布轮在正常轮换之外再补测「池内无条目或有效点为 0」的键，上限 3,000；
   # 无 sidecar 时置 0（LIMIT 已是 6,500 全量，补测交给正常轮换）。
-  CN_PUBLISH_UNCHECKED_MAX: "2000"
+  # ★R2257：2,000→3,000。6 片已覆盖分片启动时的全部候选，发布轮剩余
+  #   未检键基本只有轮内 update-proxies 新增键；实测单轮新增可达 ~2k，
+  #   3,000 留出 50% 余量，避免 unchecked 跨轮累积。
+  CN_PUBLISH_UNCHECKED_MAX: "3000"
 
 jobs:
-  # R1975：3 个 runner 并行探测同一池的互补切片。分片只看不写公开数据：
+  # R1975/R2257：6 个 runner 并行探测同一池的互补切片。分片只看不写公开数据：
   # 每片把 sidecar 写进**私有工作区** data 分支（quality/cn_shards/<run_id>/），
   # 绝不提交 china.json / all_cn*。
   # R2190：改用私有工作区而不是公开仓 artifact 上传。公开仓的 artifact
@@ -141,14 +151,14 @@ jobs:
   # 已发生的泄漏面，不是理论风险。
   # 发布（含 CN 清单单一写者身份）仍由下面的 check job 独占。
   probe:
-    name: CN shard ${{ matrix.shard }}/3
+    name: CN shard ${{ matrix.shard }}/6
     runs-on: ubuntu-latest
     timeout-minutes: 300
     strategy:
-      # 单片失败不能让另外两片的成果一起丢；check 仍会合并可用 sidecar。
+      # 单片失败不能让另外五片的成果一起丢；check 仍会合并可用 sidecar。
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -182,7 +192,7 @@ jobs:
           python-version: "3.11"
 
       # 测试只在 check 发布 job 跑一次：分片 job 只负责探测，避免同一套
-      # 测试在 3 个 runner 上重复执行；代码/参数错误会让探测步自身快速失败。
+      # 测试在 6 个 runner 上重复执行；代码/参数错误会让探测步自身快速失败。
       - name: Probe CN shard ${{ matrix.shard }}
         id: shard
         env:
@@ -208,7 +218,7 @@ jobs:
           timeout --signal=TERM --kill-after=120s "${CN_PRIMARY_TIMEOUT_SECONDS}s" \
             python tools/scripts/china_check.py \
             --source data/valid/all.txt --limit "${CN_PRIMARY_LIMIT}" \
-            --cn-shard "${{ matrix.shard }}/3" \
+            --cn-shard "${{ matrix.shard }}/6" \
             --cn-shard-out "$SHARD_OUT" \
             --cn-cache-ttl 64800
           rc=$?
@@ -240,7 +250,7 @@ jobs:
         run: |
           WORKSPACE="${WORKSPACE_DIR:-${RUNNER_TEMP:-/tmp}/data-workspace}"
           # 周期 checkpoint 是本 runner 的断点，不是跨片证据；恢复到
-          # checkout 基线，避免三片并发提交互相覆盖整轮 checkpoint。
+          # checkout 基线，避免六片并发提交互相覆盖整轮 checkpoint。
           if [ -d "$WORKSPACE/.git" ]; then
             if git -C "$WORKSPACE" cat-file -e \
                 HEAD:quality/china.partial.json 2>/dev/null; then
@@ -432,7 +442,7 @@ jobs:
           # sampled 11,227→9,434）。18h = 24h − 6h 临期余量：缓存键在到期前
           # 至少还有一个 R1790 临期窗口，下一轮可被 expiring 桶优先复测。
           # R1975：全池 13.5k 键已超过单进程 4.5h 预算能测的 6.5k。探测工作
-          # 由同工作流的 ``probe`` matrix job（3 个 runner）按稳定哈希分片完成，
+          # 由同工作流的 ``probe`` matrix job（R2257 起 6 个 runner）按稳定哈希分片完成，
           # 每片只写自己的 sidecar（私有 data 分支
           # ``quality/cn_shards/<run_id>/*.json``），不写 china.json/
           # all_cn*。本 job 是**唯一发布者**：把全部分片 sidecar 当作
