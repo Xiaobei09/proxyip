@@ -68,39 +68,14 @@ jobs:
       - name: Mark job start
         run: touch .jobstart
 
+      # R2264：竞态探测与 R48 stale 分支已迁入私有 helper，
+      # `if:` 与输出契约（skip/stale）保持不变。
       - name: Skip if superseded or no data change
         id: gate
-        run: |
-          # 1. 竞态检查：有无正在运行/排队的同 workflow run
-          LATEST=$(gh run list --workflow="${{ github.workflow }}" \
-            --json=databaseId,status \
-            --jq '[.[] | select(.status == "in_progress" or .status == "queued")]
-                   | sort_by(.databaseId) | last | .databaseId // empty' 2>/dev/null || echo "")
-          if [ -n "$LATEST" ] && [ "$LATEST" != "${{ github.run_id }}" ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::Superseded by run $LATEST, skipping"
-            exit 0
-          fi
-          # 2. 触发者结论 → 只判「数据新不新鲜」，**不许关掉愈合链**。
-          #    跨工作流 R325 I1：本工作流是 reorg_country.py 的唯一所有者
-          #    （china-check.yml 成文「单一写入者」），而它只被
-          #    update-proxies 成功触发。原写法在此置 skip=true ⇒ 整条愈合链
-          #    skipped ⇒ all.txt/countries 漂移永无人愈 ⇒ 下一班
-          #    update-proxies 起跑即红 ⇒ conclusion=failure ⇒ gate 又跳 ⇒
-          #    跨工作流自指死锁，唯一解药只剩手动 dispatch（实测 R13/R29
-          #    两次被迫救火）。漂移制造者是 china-check 的 reachability
-          #    提交（写 all.txt+countries 但会漏归档端点），每小时一次。
-          #    触发者失败时 download 也没跑、数据未变 ⇒ heal 链照跑（幂等），
-          #    只用 stale 拦住 R254 的网络测量步，不白烧 90min 配额。
-          if [ "${{ github.event_name }}" = "workflow_run" ]; then
-            CONCLUSION="${{ github.event.workflow_run.conclusion }}"
-            if [ "$CONCLUSION" != "success" ]; then
-              echo "stale=true" >> "$GITHUB_OUTPUT"
-              echo "::notice::Triggering run concluded: $CONCLUSION → heal chain runs, network measurement skipped"
-            fi
-          fi
         env:
           GH_TOKEN: ${{ github.token }}
+          TRIGGER_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: python3 tools/scripts/ci/quality_workflow.py gate
 
       - name: Set up Python
         if: steps.gate.outputs.skip != 'true'
@@ -159,18 +134,10 @@ jobs:
       # good 清单改由专职 build-good 工作流在本链成功后重建（单一写入者）
 
       - name: Download local geo DB (DB-IP Lite)
-        # R2085（用户「入口 ip 也要主动判断地区（10 源交叉）」）：远端 9 族 +
-        # DB-IP 本地族才凑满 10 个独立族。放 $RUNNER_TEMP，绝不进 data/
-        # （commit_data.sh 会把 data/ 下新文件当产物提交）。fail-open：下载
-        # 失败只少一票，不阻断审计。
+        # R2264：下载循环与月份回退在私有 helper 内；仍 fail-open。
         if: always() && steps.gate.outputs.skip != 'true'
         continue-on-error: true
-        run: |
-          mkdir -p "$RUNNER_TEMP/geoip"
-          for m in "$(date -u +%Y-%m)" "$(date -u -d 'last month' +%Y-%m)"; do
-            curl -fsSL --retry 2 -o "$RUNNER_TEMP/geoip/dbip-country-lite-$m.csv.gz" \
-              "https://download.db-ip.com/free/dbip-country-lite-$m.csv.gz" && break
-          done
+        run: python tools/scripts/ci/quality_workflow.py download-geoip
 
       - name: Audit entry CC labels
         # R325：审计步。早测红时跳过就看不到本轮 CC 标注的审计结论。
@@ -194,12 +161,9 @@ jobs:
 
       - name: Show summary
         # R325：早测失败时也要能看到本轮统计。always() 不判绿 job。
+        # R2264：输出格式与容错在私有 helper 内。
         if: always() && steps.gate.outputs.skip != 'true'
-        run: |
-          echo "Checked proxies:"
-          wc -l data/valid/all.txt
-          echo "IP type distribution:"
-          jq -r '.by_type // empty' data/quality/quality_meta.json 2>/dev/null || true
+        run: python tools/scripts/ci/quality_workflow.py summary
 
       - name: Commit changes
         # R325：`quality.outcome` 由 `== 'success'` 放宽为 `!= 'failure'`——
@@ -208,4 +172,4 @@ jobs:
         # 用 `== 'success'` 会让提交永不发生。真实探测失败仍拦住提交。
         if: always() && steps.gate.outputs.skip != 'true' && steps.quality.outcome != 'failure' && steps.annotate.outcome == 'success'
         run: |
-          bash tools/scripts/commit_data.sh "chore(data): quality check + suffix filling ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+          bash tools/scripts/commit_data.sh "$(python tools/scripts/ci/quality_workflow.py commit-message)"
