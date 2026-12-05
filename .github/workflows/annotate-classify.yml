@@ -57,21 +57,9 @@ jobs:
 
       - name: Skip if superseded or no data change
         id: gate
-        run: |
-          # 1. 竞态检查
-          LATEST=$(gh run list --workflow="${{ github.workflow }}" \
-            --json=databaseId,status \
-            --jq '[.[] | select(.status == "in_progress" or .status == "queued")]
-                   | sort_by(.databaseId) | last | .databaseId // empty' 2>/dev/null || echo "")
-          if [ -n "$LATEST" ] && [ "$LATEST" != "${{ github.run_id }}" ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::Superseded by run $LATEST, skipping"
-            exit 0
-          fi
-          # 注：不因触发者(quality-check)失败而跳过——本工作流从仓库
-          # checkout 的自洽数据运行（all.txt 与各 JSON 均为上次成功轮的
-          # 完整快照），上游单次失败不应冻结 CN 连通性追踪(streak)
-          # 与后缀应用，否则 IP 未变更期间 stable 永远无法累积。
+        # R2268：竞态探测与 skip 输出在私有 helper 内；触发者结论不参与
+        # 判定（R324：上游失败仍要愈合 checkout 快照）。
+        run: python tools/scripts/ci/annotate_workflow.py gate
         env:
           GH_TOKEN: ${{ github.token }}
 
@@ -126,28 +114,21 @@ jobs:
         # 否则它检查的是「什么都没构建」的旧树。`steps.build.outcome ==
         # 'success'` 保留：build 真失败仍拦住（always() 只放开传播）。
         if: always() && steps.gate.outputs.skip != 'true' && steps.build.outcome == 'success'
-        run: >-
-          python -m unittest
-          tools.tests_pipeline.test_build_good.TestCommittedCnViewInvariant.test_no_plain_overseas_speed_in_good_premium
-        env:
-          PYTHONPATH: "."
+        # R2268：不变式测试名与 PYTHONPATH 在私有 helper 内；退出码原样传递。
+        run: python tools/scripts/ci/annotate_workflow.py verify-cn-view
 
       - name: Show summary
         # R324：早测失败时也要能看到本轮统计（可观测性）；always() 不会把
         # job 判绿，也不影响 Commit changes 的 success() 闸门。
         if: always() && steps.gate.outputs.skip != 'true'
-        run: |
-          echo "Annotated lines:"
-          wc -l data/valid/all.txt
-          echo "IP type distribution:"
-          grep -oP '(?<=-)(DC|RES|MOB|PROXY)(?=-|$)' data/valid/all_ltd.txt 2>/dev/null | sort | uniq -c | sort -rn || true
-          echo "Speed tier distribution:"
-          grep -oP '(?<=-)(fast|mid|slow)(?=-|$)' data/valid/all_ltd.txt 2>/dev/null | sort | uniq -c | sort -rn || true
+        # R2268：行数/类型/速度分布的统计口径在私有 helper 内（恒 fail-open）。
+        run: python tools/scripts/ci/annotate_workflow.py summary
 
       - name: Commit changes
         # 闸门：仅当 annotate/build_good + CN 视图护栏均成功才提交——否则部分
         # 写入的 data/valid/*.txt 与 good 清单会被推入库（自定义 if 会顶掉默认
         # success()，须显式恢复）
         if: success() && steps.gate.outputs.skip != 'true' && steps.annotate.outcome == 'success' && steps.build.outcome == 'success' && steps.verify.outcome == 'success'
+        # R2268：提交主题在私有 helper 内生成，公开面保留 commit_data.sh 边界。
         run: |
-          bash tools/scripts/commit_data.sh "chore(data): suffix filling & node classification ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+          bash tools/scripts/commit_data.sh "$(python tools/scripts/ci/annotate_workflow.py commit-message)"
