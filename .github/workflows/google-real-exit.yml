@@ -1,46 +1,9 @@
 name: Google real exit scan
 
-# R2256 / R2xxx：真实出口 Google 送中全量扫描（24h 数据过期，全池尝试）。
-#
-# 与 ``google-region.yml`` 的 CF 边缘层分开：边缘层测「经该条目到 CF 边缘
-# 后 Worker 出口看到的 Google 区域」；本链对池条目**直连** TLS，SNI 仍是
-# Google 主机名，测「该条目自己把 Google 流量送出去时 Google 看到哪个
-# 区域」。两层结果分别落在 ``quality/google.region.json`` 与
-# ``quality/google.real_exit.json``，不得互相冒充。
-#
-# 准确性重写（2026-12-05，依据 ``songsong_probe`` 实测口径）：
-#   * 只有 ``Location`` / 最终 URL 里的 ``.com.hk``、``/sorry``、
-#     ``google.cn`` 算地区信号；正文里的 ``.com.hk`` 链接、同意页
-#     ``gl=HK`` 只作证据，不再单独判 HK（旧实现的主要假阳性）。
-#   * CLEAN 需要首页 200 + ``gl=US`` 搜索最终 200 双证据；只看首页 200
-#     不够。
-#   * ``gl=HK`` 请求只作对照，绝不参与判定。
-#   * 同一条直连出口实测出口 IP / 国家 / colo（``api.ipify.org`` /
-#     ``www.cloudflare.com/cdn-cgi/trace`` / ``ip-api.com``），入口标签
-#     不再冒充出口。
-#   * generic / v4 / v6 三族分别判定，任一族的阳性不被其它族干净降级。
-#
-# 数据过期：消费端阳性标记 TTL = 24h（``scripts/common.py``）。本链每 6h
-# 检查一次，sidecar 年龄 >20h 即触发重扫，给一轮运行留出余量，确保在 24h
-# 过期前刷新；刷新失败时旧阳性会在 24h 后自然过期，绝不再把两天前的阳性
-# 当作当下事实。
-#
-# 全池：plan 始终从 ``data/valid/all_cn.txt`` 取全池（默认 ``limit=0``）；
-# 每个键先做一次首页预筛，TLS 不通记 ``unsupported``，可达条目才做多端点
-# 深测。覆盖率仍是**尝试覆盖率** ``attempted / pool``（失败也计入
-# attempted），``reachable`` 只统计 ``send_cn``/``hk``/``clean``（Google 真
-# 响应），正常约 2–5%，是能力上限而不是缺口。
-#
-# 数据面：公开仓禁止 artifact（R2190）。每片只把**小体积分片摘要**写进私有
-# data 分支 ``quality/google.real_exit.shard-NN.json``；原始 JSONL 留在 runner
-# 临时目录，不提交。publish job 只采信带本轮 ``GITHUB_RUN_ID`` 且 keys digest
-# 匹配的摘要，旧摘要/池变化不会冒充本轮覆盖。
-#
-# 调度：每 6h 检查一次，上次成功 sidecar 覆盖 100% 且年龄 <20h 就跳过；
-# 失败轮会在下一个 6h 槽位自动重试。正常约 24h 一轮，不搞自派发链。
-#
-# 并发：默认 20 片 × 4 worker = 80 个并发键；单请求 6s、每片软截止 90min，
-# 超时保留已完成摘要，覆盖率门禁判红，下一槽位重试。
+# 公开骨架：触发、权限、并发、job/step 顺序与检出。
+# 扫描口径、新鲜度门禁、分片预算、sidecar 与覆盖率门禁在私有 tools 检出：
+#   tools/scripts/ci/google_scan_workflow.py
+# 运维说明见私有仓 docs/workflows/google-real-exit.md。
 
 on:
   workflow_dispatch:
@@ -62,7 +25,7 @@ on:
         required: false
         default: "6"
       probe_timeout:
-        description: "Per-shard soft deadline seconds (partial results kept)"
+        description: "Per-shard soft deadline seconds"
         required: false
         default: "5400"
       force:
@@ -124,17 +87,9 @@ jobs:
         id: due
         env:
           FORCE: ${{ inputs.force || 'false' }}
-        run: |
-          ARGS=()
-          if [ "${FORCE}" = "true" ]; then
-            ARGS+=(--force)
-          fi
-          python tools/scripts/google_real_exit_scan.py due \
-            --file data/quality/google.real_exit.json \
-            --max-age-hours 20 \
-            --min-coverage 1.0 \
-            --github-output "${GITHUB_OUTPUT}" \
-            "${ARGS[@]}"
+        run: >-
+          python tools/scripts/ci/google_scan_workflow.py
+          --kind real-exit due
 
       - name: Generate shard matrix
         id: gen
@@ -147,7 +102,6 @@ jobs:
     needs: plan
     if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-latest
-    # 软截止 90min；job 120min 给摘要/提交留余量。
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -191,69 +145,34 @@ jobs:
       - name: Plan shard
         env:
           SHARD: ${{ matrix.shard }}
-        run: |
-          python tools/scripts/google_real_exit_scan.py plan \
-            --pool data/valid/all_cn.txt \
-            --shard "${SHARD}" \
-            --shards "${SHARDS}" \
-            --limit "${LIMIT}" \
-            --out "${RUNNER_TEMP}/keys.txt"
+        run: >-
+          python tools/scripts/ci/google_scan_workflow.py
+          --kind real-exit plan --shard "$SHARD"
 
       - name: Probe shard
         env:
           SHARD: ${{ matrix.shard }}
-        run: |
-          JSONL="${RUNNER_TEMP}/google-real-exit.${GITHUB_RUN_ID}.${SHARD}.jsonl"
-          : > "${JSONL}"
-          set +e
-          timeout --signal=TERM --kill-after=30s "${PROBE_TIMEOUT}s" \
-            python tools/scripts/google_real_exit_probe.py \
-              --input "${RUNNER_TEMP}/keys.txt" \
-              --json \
-              --workers "${WORKERS}" \
-              --timeout "${REQUEST_TIMEOUT}" \
-              > "${JSONL}"
-          rc=$?
-          set -e
-          echo "probe shard=${SHARD} rc=${rc} lines=$(wc -l < "${JSONL}")"
-          if [ "${rc}" -eq 124 ] || [ "${rc}" -eq 137 ] || [ "${rc}" -eq 143 ]; then
-            echo "::warning::shard ${SHARD} hit ${PROBE_TIMEOUT}s; partial results kept"
-            exit 0
-          fi
-          exit "${rc}"
+        run: >-
+          python tools/scripts/ci/google_scan_workflow.py
+          --kind real-exit probe --shard "$SHARD"
 
       - name: Summarize shard
         if: always()
         env:
           SHARD: ${{ matrix.shard }}
-        run: |
-          JSONL="${RUNNER_TEMP}/google-real-exit.${GITHUB_RUN_ID}.${SHARD}.jsonl"
-          if [ ! -f "${JSONL}" ]; then
-            : > "${JSONL}"
-          fi
-          PAD="$(printf '%02d' "${SHARD}")"
-          python tools/scripts/google_real_exit_scan.py merge \
-            --pool "${RUNNER_TEMP}/keys.txt" \
-            --results-dir "${JSONL}" \
-            --shards "${SHARDS}" \
-            --shard "${SHARD}" \
-            --run-id "${RUN_ID}" \
-            --exit-cc-file data/quality/cmli.json \
-            --entry-cc-file data/valid/all_cn.txt \
-            --out "data/quality/google.real_exit.shard-${PAD}.json"
+        run: >-
+          python tools/scripts/ci/google_scan_workflow.py
+          --kind real-exit summarize --shard "$SHARD"
 
-      # 只推本分片的摘要；workspace_data.sh 只重放本 job 改过的路径。
-      # 分片错开几秒，降低同一快照分支的 force-with-lease 冲突。
       - name: Commit shard summary
         if: always()
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
           SHARD: ${{ matrix.shard }}
-        run: |
-          sleep $((SHARD * 2))
-          bash tools/scripts/workspace_data.sh commit \
-            "chore(data): google real exit shard ${SHARD} (${GITHUB_RUN_ID})"
+        run: >-
+          python tools/scripts/ci/google_scan_workflow.py
+          --kind real-exit commit-shard --shard "$SHARD"
 
   publish:
     name: Merge and gate
@@ -295,40 +214,27 @@ jobs:
           python-version: "3.11"
 
       - name: Merge shard summaries
-        run: |
-          ARGS=()
-          if [ "${LIMIT}" != "0" ]; then
-            # 冒烟只测每片前 N 键，分片摘要的 digest 不是全量片；跳过
-            # digest 校验（run_id 仍强制），覆盖率会低，由 require_coverage 控制。
-            ARGS+=(--no-digest)
-          fi
-          python tools/scripts/google_real_exit_scan.py merge-shards \
-            --pool data/valid/all_cn.txt \
-            --summaries-dir data/quality \
-            --shards "${SHARDS}" \
-            --run-id "${RUN_ID}" \
-            "${ARGS[@]}" \
-            --out data/quality/google.real_exit.json
+        run: >-
+          python tools/scripts/ci/google_scan_workflow.py
+          --kind real-exit merge
 
       - name: Write step summary
         if: always()
-        run: |
-          python3 tools/scripts/google_real_exit_summary.py
-      # 先提交再判门禁：覆盖率不足时 partial 数据也要落到私有分支，
-      # 下一槽位才能看到缺片并重试。
+        run: >-
+          python tools/scripts/ci/google_scan_workflow.py
+          --kind real-exit summary
+
       - name: Commit full sidecar
         if: always()
         env:
           TOOLS_TOKEN: ${{ secrets.TOOLS_PAT }}
           TOOLS_REPO: ${{ secrets.TOOLS_REPO }}
-        run: |
-          bash tools/scripts/workspace_data.sh commit \
-            "chore(data): refresh Google real exit full scan (${GITHUB_RUN_ID})"
+        run: >-
+          python tools/scripts/ci/google_scan_workflow.py
+          --kind real-exit commit-full
 
       - name: Coverage gate
         if: env.REQUIRE_COVERAGE == 'true'
-        run: |
-          python tools/scripts/google_real_exit_scan.py gate \
-            --file data/quality/google.real_exit.json \
-            --min-coverage 1.0 \
-            --run-id "${RUN_ID}"
+        run: >-
+          python tools/scripts/ci/google_scan_workflow.py
+          --kind real-exit gate
