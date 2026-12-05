@@ -87,40 +87,16 @@ jobs:
       - name: Pick weekly countries
         if: github.event_name == 'schedule'
         id: pick
-        run: |
-          CC=$(python3 tools/scripts/deep_speed_countries.py)
-          echo "cc=$CC" >> "$GITHUB_OUTPUT"
-          echo "weekly countries: $CC"
+        # R2267：p50 选择与 GITHUB_OUTPUT 写入在私有 helper 内。
+        run: python3 tools/scripts/ci/deep_speed_workflow.py pick-countries
 
       - name: Deep probe
         id: probe
-        run: |
-          # github.event.inputs 仅在 workflow_dispatch 存在；schedule 触发会
-          # 展开为空串，直塞 argparse 会因缺参崩溃——统一按事件源装配默认值。
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            CC="${{ github.event.inputs.cc }}"
-            SRC="${{ github.event.inputs.source }}"
-            LIMIT="${{ github.event.inputs.limit }}"
-            BYTES="${{ github.event.inputs.bytes_mb }}"
-            STREAMS="${{ github.event.inputs.streams }}"
-            TARGETS="${{ github.event.inputs.targets }}"
-          else
-            CC="${{ steps.pick.outputs.cc }}"
-            SRC=""
-            LIMIT=30; BYTES=20; STREAMS=3; TARGETS="cf_speed,ovh"
-          fi
-          # pick/输入可能为空（首轮、country_speed.json 稀疏或暂时缺失）：
-          # 缺 --cc/--source 会直塞 argparse 触发 parser.error 使 schedule 每跑必败。
-          # 兜底用全球覆盖默认国（无池国仅 warn 不失败），保证调度永不空转失败。
-          if [ -z "$CC" ] && [ -z "$SRC" ]; then
-            CC="US,CN,JP,HK"
-          fi
-          args=()
-          [ -n "$SRC" ] && args+=( --source "$SRC" )
-          [ -n "$CC" ] && args+=( --cc "$CC" )
-          args+=( --limit "$LIMIT" --bytes-mb "$BYTES" --streams "$STREAMS" \
-                  --targets "$TARGETS" )
-          python tools/scripts/deep_speed.py "${args[@]}"
+        env:
+          WEEKLY_CC: ${{ steps.pick.outputs.cc }}
+        # R2267：dispatch/schedule 参数解析、空国兜底与 deep_speed.py
+        # 调用都在私有 helper 内；公开面只保留周选输出接线。
+        run: python tools/scripts/ci/deep_speed_workflow.py probe
 
       - name: Commit changes
         # R325：`Deep probe` 无 if:（隐含 success()）⇒ 早测红时被 skip ⇒
